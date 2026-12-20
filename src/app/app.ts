@@ -498,7 +498,7 @@ export class App {
     try {
       switch (action) {
         case 'new': {
-          if (!window.confirm('Aktuelle Welt verwerfen und eine leere Welt erstellen? (Ungespeicherte Änderungen gehen verloren.)')) return;
+          if (!(await this.confirm('Aktuelle Welt verwerfen und eine leere Welt erstellen? Ungespeicherte Änderungen gehen verloren.', 'Verwerfen'))) return;
           const preset = WORLD_PRESETS[Number($<HTMLSelectElement>(this.root, '#new-size').value)] ?? WORLD_PRESETS[1];
           const seedText = $<HTMLInputElement>(this.root, '#new-seed').value.trim();
           const seed = seedText === '' ? randomSeed() : Number.parseInt(seedText, 10) >>> 0;
@@ -524,7 +524,7 @@ export class App {
           return;
         }
         case 'delete': {
-          if (!id || !window.confirm('Diesen Spielstand löschen?')) return;
+          if (!id || !(await this.confirm('Diesen Spielstand löschen?', 'Löschen'))) return;
           await deleteWorld(id);
           await this.refreshSaveList();
           return;
@@ -546,6 +546,29 @@ export class App {
     } catch (err) {
       this.toast(err instanceof Error ? err.message : 'Aktion fehlgeschlagen', true);
     }
+  }
+
+  /** Eigener Bestätigungsdialog (native Dialoge sind in eingebetteten Ansichten blockiert). */
+  private confirm(message: string, okLabel: string): Promise<boolean> {
+    const dlg = $(this.root, '#confirm');
+    $(dlg, '.confirm-text').textContent = message;
+    const ok = $<HTMLButtonElement>(dlg, '#confirm-ok');
+    const cancel = $<HTMLButtonElement>(dlg, '#confirm-cancel');
+    ok.textContent = okLabel;
+    dlg.removeAttribute('hidden');
+    ok.focus();
+    return new Promise((resolve) => {
+      const done = (v: boolean): void => {
+        dlg.setAttribute('hidden', '');
+        ok.removeEventListener('click', yes);
+        cancel.removeEventListener('click', no);
+        resolve(v);
+      };
+      const yes = (): void => done(true);
+      const no = (): void => done(false);
+      ok.addEventListener('click', yes);
+      cancel.addEventListener('click', no);
+    });
   }
 
   private closeSheets(): void {
@@ -800,6 +823,13 @@ function layoutHtml(): string {
       <p class="meta">M1 Materialwelt: Bewegung, Dichte, qualitative Reaktionen. Noch nicht simuliert: Wärme, Druck, Elektrik, Mechanik, Fluidnetze, Logik.</p>
     </div>
   </section>
+
+  <div id="confirm" class="confirm" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
+    <div class="confirm-box">
+      <p class="confirm-text" id="confirm-text"></p>
+      <div class="row"><button id="confirm-cancel">Abbrechen</button><button id="confirm-ok" class="primary">OK</button></div>
+    </div>
+  </div>
 
   <section id="sheet-balance" class="sheet" hidden aria-label="Bilanz">
     <header><h3>Bilanz</h3><button class="icon-btn sheet-close" aria-label="Schließen">${icon('close')}</button></header>

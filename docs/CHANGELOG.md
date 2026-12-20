@@ -12,6 +12,7 @@
 - Materialbilanz (Start + Werkzeuge + Reaktionen) mit Anzeige.
 - Touch-/Maus-Bedienung, Pinch-Zoom, Werkzeuge, Palette nach Kategorien, Inspektor, Undo/Redo.
 - Speichern/Laden (IndexedDB, Autosave), Export/Import mit Validierung.
+- Eigener Bestätigungsdialog statt nativer `confirm()`-Dialoge (funktioniert auch in eingebetteten Ansichten).
 
 ### Bekannte Einschränkungen
 - Siehe `docs/MODEL_LIMITATIONS.md` (u. a. keine Wärme/Energie, Reaktionen qualitativ).

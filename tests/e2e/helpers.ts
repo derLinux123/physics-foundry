@@ -18,8 +18,8 @@ export async function openFresh(page: Page): Promise<void> {
   // Eventuell wiederhergestellten Autosave verwerfen.
   if ((await hook<number>(page, 'nonAirCells')) > 0) {
     await page.getByRole('button', { name: 'Weltmenü' }).click();
-    page.once('dialog', (d) => void d.accept());
     await page.getByRole('button', { name: 'Erstellen' }).click();
+    await page.locator('#confirm-ok').click();
   }
 }
 

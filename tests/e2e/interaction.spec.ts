@@ -68,8 +68,14 @@ test.describe('M0/M1 – Zeichnen, Radieren, Material, Pause, Einzelschritt', ()
     await page.getByRole('button', { name: 'Speichern', exact: true }).click();
     await expect(page.locator('#save-list li', { hasText: 'E2E-Welt' })).toBeVisible();
 
-    page.once('dialog', (d) => void d.accept());
+    // Abbrechen lässt die Welt unverändert
     await page.getByRole('button', { name: 'Erstellen' }).click();
+    await page.locator('#confirm-cancel').click();
+    await flushFrames(page);
+    expect(await hook<number>(page, 'count', 'metal')).toBe(metal);
+
+    await page.getByRole('button', { name: 'Erstellen' }).click();
+    await page.locator('#confirm-ok').click();
     await flushFrames(page);
     expect(await hook<number>(page, 'nonAirCells')).toBe(0);
 
