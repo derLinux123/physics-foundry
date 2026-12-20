@@ -1,0 +1,71 @@
+# Physics Foundry
+
+Freie, pixelbasierte Physik- und Engineering-Sandbox als installierbare, offline nutzbare PWA für iPhone, iPad und Desktop.
+Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.md)
+
+> **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
+
+## Stand: M1 – Materialwelt (zur Abnahme)
+
+| Bereich | Stand |
+|---|---|
+| M0 Fundament | ✅ Vite + TypeScript strict, Tests, PWA (Manifest, Icons, Service Worker), Raster, Touch-/Maus-Eingabe |
+| M1 Materialwelt | ✅ 13 Materialien, Schwerkraft/Dichte, qualitative Reaktionen, Werkzeuge, Undo/Redo, Speichern/Laden/Export |
+| M2–M9 | ⏳ nicht begonnen (Wärme, Elektrik, Mechanik, Fluidnetz, Kopplung, Automation …) |
+
+Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
+
+## Starten
+
+Voraussetzung: Node.js ≥ 20.
+
+```bash
+npm install
+npm run dev            # http://localhost:5173 (im LAN: npm run dev -- --host)
+```
+
+Produktionsbuild und lokale Vorschau (mit Service Worker/Offline):
+
+```bash
+npm run build
+npm run preview        # http://localhost:4173
+```
+
+Für die Installation auf dem iPhone muss der Build über **HTTPS** ausgeliefert werden (beliebiger statischer Host; alle Pfade sind relativ). In Safari: Teilen → „Zum Home-Bildschirm“.
+
+## Bedienung
+
+| Aktion | Touch | Maus/Tastatur |
+|---|---|---|
+| Zeichnen/Werkzeug | ein Finger | linke Taste |
+| Verschieben | zwei Finger oder Hand-Werkzeug | rechte/mittlere Taste ziehen |
+| Zoomen | zwei Finger spreizen | Mausrad |
+| Start/Pause | ⏯ | Leertaste |
+| Einzelschritt | ⏭ | `.` |
+| Undo/Redo | ↶ ↷ | Strg/⌘+Z, Strg/⌘+Umschalt+Z |
+
+Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Zünden, Pipette (prüft Zelle und übernimmt Material), Hand.
+Weltmenü (☰): neue leere Welt (Größe, Seed), mehrere lokale Spielstände, Autosave, Export/Import als `.pfworld.json`.
+Bilanz (▥): Bestand je Material, Werkzeugeingriffe, Reaktionsumsätze und Abweichung (muss 0 sein).
+
+## Tests
+
+```bash
+npm test               # 47 Unit-/Integrations-/Bilanztests (Vitest)
+npm run build && npm run test:e2e   # Browsertests (Playwright, Chromium) in 5 Viewports
+npm run bench          # Schrittzeiten
+```
+
+Übersicht: [docs/TEST_MATRIX.md](docs/TEST_MATRIX.md).
+
+## Noch nicht auf echter Hardware geprüft
+
+Alle mobilen Tests liefen in emuliertem Chromium (iPhone-16-Pro-Viewport, Touch über CDP). **Nicht geprüft** sind: Safari/WebKit auf echtem iPhone/iPad, reale Multi-Touch-Gesten, Safe-Area-Ränder mit Notch/Dynamic Island, Home-Bildschirm-Installation, Offline-Start als installierte App unter iOS, Datei-Export unter iOS, Speicherbereinigung durch iOS, tatsächliche Leistung auf dem Gerät.
+
+## Dokumentation
+
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) – Aufbau, Module, Datenfluss
+- [SIMULATION_RULES.md](docs/SIMULATION_RULES.md) – exakte Regeln von Bewegung und Reaktionen
+- [MODEL_LIMITATIONS.md](docs/MODEL_LIMITATIONS.md) – bewusste Vereinfachungen
+- [MATERIAL_CATALOG.md](docs/MATERIAL_CATALOG.md) – Stoffe und Modellwerte
+- [MILESTONES.md](docs/MILESTONES.md) · [TEST_MATRIX.md](docs/TEST_MATRIX.md) · [CHANGELOG.md](docs/CHANGELOG.md)

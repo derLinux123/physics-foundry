@@ -1,0 +1,32 @@
+export type ToolId = 'hand' | 'brush' | 'eraser' | 'line' | 'rect' | 'circle' | 'fill' | 'pipette' | 'ignite';
+
+export interface ToolInfo {
+  id: ToolId;
+  label: string;
+  icon: string;
+  /** Verwendet die Pinselgröße. */
+  sized: boolean;
+  /** Bietet gefüllte Variante. */
+  fillable: boolean;
+  hint: string;
+}
+
+export const TOOLS: readonly ToolInfo[] = [
+  { id: 'brush', label: 'Pinsel', icon: 'brush', sized: true, fillable: false, hint: 'Material frei zeichnen' },
+  { id: 'eraser', label: 'Radierer', icon: 'eraser', sized: true, fillable: false, hint: 'Zellen durch Luft ersetzen' },
+  { id: 'line', label: 'Linie', icon: 'line', sized: true, fillable: false, hint: 'Ziehen für eine gerade Linie' },
+  { id: 'rect', label: 'Rechteck', icon: 'rect', sized: true, fillable: true, hint: 'Ziehen für ein Rechteck' },
+  { id: 'circle', label: 'Kreis', icon: 'circle', sized: true, fillable: true, hint: 'Vom Mittelpunkt aus ziehen' },
+  { id: 'fill', label: 'Füllen', icon: 'fill', sized: false, fillable: false, hint: 'Zusammenhängende Fläche gleichen Materials füllen' },
+  { id: 'ignite', label: 'Zünden', icon: 'flame', sized: true, fillable: false, hint: 'Brennbares entzünden (externer Eingriff)' },
+  { id: 'pipette', label: 'Pipette', icon: 'pipette', sized: false, fillable: false, hint: 'Zelle prüfen und Material übernehmen' },
+  { id: 'hand', label: 'Hand', icon: 'hand', sized: false, fillable: false, hint: 'Ansicht mit einem Finger verschieben' },
+];
+
+export function toolInfo(id: ToolId): ToolInfo {
+  return TOOLS.find((t) => t.id === id) ?? TOOLS[0]!;
+}
+
+export function isToolId(v: unknown): v is ToolId {
+  return typeof v === 'string' && TOOLS.some((t) => t.id === v);
+}

@@ -1,0 +1,28 @@
+/** Eigene, schlichte Strich-Icons (24×24). */
+const P: Record<string, string> = {
+  play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" fill="currentColor" stroke="none"/>',
+  step: '<path d="M6 5v14l9-7z" fill="currentColor" stroke="none"/><rect x="16" y="5" width="2.5" height="14" fill="currentColor" stroke="none"/>',
+  undo: '<path d="M9 7H4v-5"/><path d="M4 7a9 9 0 1 1-1 7"/>',
+  redo: '<path d="M15 7h5V2"/><path d="M20 7a9 9 0 1 0 1 7"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  balance: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  hand: '<path d="M7 12V6.5a1.5 1.5 0 0 1 3 0V11M10 11V4.5a1.5 1.5 0 0 1 3 0V11M13 11V5.5a1.5 1.5 0 0 1 3 0V12M16 12V8.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-3l-2.5-4.5a1.5 1.5 0 0 1 2.5-1.6L7 14"/>',
+  brush: '<path d="M14 4l6 6-8 8H6v-6z"/><path d="M11 7l6 6"/>',
+  eraser: '<path d="M8 20h12"/><path d="M4 15l9-9 6 6-7 7H8z"/><path d="M9 10l6 6"/>',
+  line: '<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="5" r="1.5"/>',
+  rect: '<rect x="4" y="6" width="16" height="12"/>',
+  circle: '<circle cx="12" cy="12" r="8"/>',
+  fill: '<path d="M5 11l7-7 7 7-7 7z"/><path d="M5 11h14"/><path d="M20 15c1 1.5 1.5 2.5 1.5 3.2a1.5 1.5 0 0 1-3 0c0-.7.5-1.7 1.5-3.2z" fill="currentColor"/>',
+  pipette: '<path d="M14 4l6 6"/><path d="M17 7l-9.5 9.5L5 19l-1-1 2.5-2.5L16 6"/><path d="M13 3l8 8"/>',
+  flame: '<path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-8.5z"/>',
+  palette: '<rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>',
+  fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  filled: '<rect x="4" y="6" width="16" height="12" fill="currentColor"/>',
+};
+
+export function icon(name: keyof typeof P | string): string {
+  const body = P[name] ?? '';
+  return `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
