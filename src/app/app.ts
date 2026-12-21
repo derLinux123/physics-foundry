@@ -1,5 +1,8 @@
 import { Simulation, getDefaultRegistry } from '../engine/core/simulation';
-import { footprint, type ComponentInstance, type ComponentStatus, type Rotation } from '../engine/electric/types';
+import { footprint, ports, type ComponentInstance, type ComponentStatus, type Rotation } from '../engine/electric/types';
+import { orthoRoute } from '../engine/grid/shapes';
+import { wireSegment } from '../engine/electric/wires';
+import { symbolSvg } from '../render/symbols';
 import { MODEL, kelvinToCelsius } from '../engine/core/units';
 import { getDefaultCatalog } from '../engine/electric/catalog';
 import { FLAG_BURNING } from '../engine/grid/world';
@@ -25,6 +28,19 @@ const AUTOSAVE_INTERVAL_MS = 30_000;
 const STROKE_REVERT_MS = 300;
 /** Temperaturänderung des Heiz-/Kühlwerkzeugs in K pro Sekunde Echtzeit. */
 const HEAT_RATE_K_PER_S = 300;
+/** Arbeitsmaßstab für Draht und Bauteile (CSS-Pixel je Zelle). */
+const WORK_ZOOM = 14;
+/** Fangradius für Anschlüsse in CSS-Pixeln. */
+const SNAP_PX = 18;
+
+interface Snap {
+  x: number;
+  y: number;
+  /** Auf der Außenzelle eines Bauteilports. */
+  port: boolean;
+  /** Achse des Ports (true = waagrecht), null ohne Port. */
+  horizontal: boolean | null;
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   granular: 'Granulate',
@@ -71,9 +87,11 @@ interface Settings {
   rot: Rotation;
   /** Voreinstellung für neue Welten: Wärmeaustausch über die Weltgrenzen. */
   ambientExchange: boolean;
+  /** Draht-Werkzeug im Modus „Segment entfernen“. */
+  wireErase: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -99,6 +117,10 @@ export class App {
   private preview: Preview = { kind: 'none' };
   private hoverCell: CellPoint | null = null;
   private inspected: CellPoint | null = null;
+  /** Geöffnetes Bauteil im Inspektor (folgt dem Bauteil beim Verschieben). */
+  private inspectedComp: number | null = null;
+  private wireDrag: { raw: CellPoint; start: Snap; end: Snap; horizontal: boolean | null; moved: boolean } | null = null;
+  private moveDrag: { id: number; start: CellPoint; grabX: number; grabY: number; moved: boolean; x: number; y: number } | null = null;
   /** Aufgebautes Inspektor-Gerüst (Bauteil-ID), damit Eingabefelder beim Aktualisieren erhalten bleiben. */
   private inspectorKey = '';
   private lastToolCell: CellPoint | null = null;
@@ -183,6 +205,7 @@ export class App {
     this.camera.setWorld(sim.grid.width, sim.grid.height);
     this.camera.fit();
     this.inspected = null;
+    this.inspectedComp = null;
     this.preview = { kind: 'none' };
     this.dirty = true;
     this.updateUi(true);
@@ -195,7 +218,8 @@ export class App {
       preview = { kind: 'brush', x: this.hoverCell.x, y: this.hoverCell.y, diameter: this.settings.size };
     }
     if (preview.kind === 'none' && this.hoverCell && this.settings.tool === 'place') preview = this.componentPreview(this.hoverCell);
-    if (preview.kind === 'none' && this.inspected) preview = { kind: 'marker', x: this.inspected.x, y: this.inspected.y };
+    if (preview.kind === 'none' && this.hoverCell && this.settings.tool === 'wire' && this.settings.wireErase) preview = this.segmentPreview(this.hoverCell);
+    if (preview.kind === 'none' && this.inspected && this.inspectedComp === null) preview = { kind: 'marker', x: this.inspected.x, y: this.inspected.y };
     this.renderer.render(this.sim, this.camera, preview);
     while (this.sim.notices.length > 0) this.toast(this.sim.notices.shift()!, true);
     const now = performance.now();
@@ -216,6 +240,9 @@ export class App {
         this.camera.fit();
         first = false;
       }
+      // Inspektor-Blatt verkleinert die Bühne: geöffnetes Bauteil sichtbar halten.
+      const comp = this.inspectedComp !== null ? this.sim.component(this.inspectedComp) : undefined;
+      if (comp) this.camera.ensureVisible(comp.x + 0.5, comp.y + 0.5, 3 * this.camera.zoom);
     };
     new ResizeObserver(apply).observe(this.stage);
     window.addEventListener('orientationchange', () => window.setTimeout(apply, 250));
@@ -252,11 +279,20 @@ export class App {
       case 'pipette':
         this.inspect(c);
         break;
-      case 'place':
-        if (this.componentAt(c)) {
-          this.anchor = null;
-          this.inspect(c);
+      case 'place': {
+        const comp = this.componentNear(c);
+        if (comp) {
+          this.moveDrag = { id: comp.id, start: c, grabX: c.x - comp.x, grabY: c.y - comp.y, moved: false, x: comp.x, y: comp.y };
         } else this.preview = this.componentPreview(c);
+        break;
+      }
+      case 'wire':
+        if (this.settings.wireErase) this.preview = this.segmentPreview(c);
+        else {
+          const sn = this.snapCell(c);
+          this.wireDrag = { raw: c, start: sn, end: sn, horizontal: null, moved: false };
+          this.preview = this.wirePreview();
+        }
         break;
       default:
         break;
@@ -284,9 +320,31 @@ export class App {
       case 'pipette':
         this.inspect(c);
         break;
-      case 'place':
-        if (this.anchor) this.preview = this.componentPreview(c);
+      case 'place': {
+        const md = this.moveDrag;
+        if (md) {
+          if (c.x !== md.start.x || c.y !== md.start.y) md.moved = true;
+          if (md.moved) {
+            md.x = c.x - md.grabX;
+            md.y = c.y - md.grabY;
+            this.preview = this.movePreview(md.id, md.x, md.y, null);
+          }
+        } else if (this.anchor) this.preview = this.componentPreview(c);
         break;
+      }
+      case 'wire': {
+        const wd = this.wireDrag;
+        if (this.settings.wireErase) this.preview = this.segmentPreview(c);
+        else if (wd) {
+          wd.moved = wd.moved || c.x !== wd.raw.x || c.y !== wd.raw.y;
+          const dx = c.x - wd.raw.x;
+          const dy = c.y - wd.raw.y;
+          if (wd.horizontal === null && Math.max(Math.abs(dx), Math.abs(dy)) >= 1) wd.horizontal = Math.abs(dx) >= Math.abs(dy);
+          wd.end = this.snapCell(c);
+          this.preview = this.wirePreview();
+        }
+        break;
+      }
       default:
         break;
     }
@@ -317,6 +375,16 @@ export class App {
           }
           break;
         case 'place': {
+          const md = this.moveDrag;
+          if (md) {
+            const comp = this.sim.component(md.id);
+            if (!md.moved && comp) this.inspectComponent(comp.id);
+            else if (comp) {
+              this.sim.enqueue({ kind: 'checkpoint' });
+              this.sim.enqueue({ kind: 'move-component', id: md.id, x: md.x, y: md.y, rot: comp.rot, rewire: true });
+            }
+            break;
+          }
           const p = this.componentPreview(c);
           if (p.kind === 'component' && p.valid) {
             this.sim.enqueue({ kind: 'checkpoint' });
@@ -343,11 +411,178 @@ export class App {
           break;
       }
     }
+    if (s.tool === 'wire') this.wireEnd(c);
     if (this.heating) this.applyHeating();
     this.heating = null;
+    this.moveDrag = null;
+    this.wireDrag = null;
     this.preview = { kind: 'none' };
     this.anchor = null;
     this.lastToolCell = null;
+  }
+
+  private wireEnd(c: CellPoint): void {
+    if (this.settings.wireErase) {
+      if (wireSegment(this.sim.grid, this.registry, c.x, c.y).length > 0) {
+        this.sim.enqueue({ kind: 'checkpoint' });
+        this.sim.enqueue({ kind: 'erase-segment', x: c.x, y: c.y });
+      }
+      return;
+    }
+    const wd = this.wireDrag;
+    if (!wd) return;
+    if (!wd.moved) {
+      // Antippen eines Bauteils öffnet es; sonst eine einzelne Leiterzelle.
+      const comp = this.componentNear(wd.raw);
+      if (comp) {
+        this.inspectComponent(comp.id);
+        return;
+      }
+    }
+    const plan = this.wirePlan();
+    if (!plan) return;
+    if (plan.blocked) {
+      this.toast('Leitung kreuzt ein Bauteil – bitte darum herum führen.', true);
+      return;
+    }
+    const { a, b, h } = plan;
+    const corner = h ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
+    const material = this.wireMaterial();
+    this.sim.enqueue({ kind: 'checkpoint' });
+    this.sim.enqueue({ kind: 'stroke', material, diameter: 1, x0: a.x, y0: a.y, x1: corner.x, y1: corner.y });
+    this.sim.enqueue({ kind: 'stroke', material, diameter: 1, x0: corner.x, y0: corner.y, x1: b.x, y1: b.y });
+  }
+
+  /** Leitermaterial des Draht-Werkzeugs: gewähltes Material, falls leitend, sonst Kupfer. */
+  private wireMaterial(): string {
+    const id = this.registry.id(this.settings.material);
+    return this.registry.conductor[id] === 1 ? this.settings.material : 'copper';
+  }
+
+  private wirePlan(): { a: Snap; b: Snap; h: boolean; cells: [number, number][]; blocked: boolean } | null {
+    const wd = this.wireDrag;
+    if (!wd) return null;
+    const a = wd.start;
+    const b = wd.end;
+    // Knickrichtung: Port am Anfang > Port am Ende (letzter Schenkel in dessen Achse) > Zugrichtung.
+    let h = wd.horizontal ?? true;
+    if (a.horizontal !== null) h = a.horizontal;
+    else if (b.horizontal !== null) h = !b.horizontal;
+    if (a.x === b.x || a.y === b.y) h = a.y === b.y;
+    const g = this.sim.grid;
+    const isBlocked = (cells: [number, number][]): boolean => cells.some(([x, y]) => !g.inBounds(x, y) || g.comp[g.index(x, y)] !== 0);
+    let cells = orthoRoute(a.x, a.y, b.x, b.y, h);
+    let blocked = isBlocked(cells);
+    if (blocked) {
+      // Bevorzugte Knickrichtung führt durch ein Bauteil: andere Richtung versuchen.
+      const alt = orthoRoute(a.x, a.y, b.x, b.y, !h);
+      if (!isBlocked(alt)) {
+        h = !h;
+        cells = alt;
+        blocked = false;
+      }
+    }
+    return { a, b, h, cells, blocked };
+  }
+
+  private wirePreview(): Preview {
+    const plan = this.wirePlan();
+    if (!plan) return { kind: 'none' };
+    const onPath = new Set(plan.cells.map(([x, y]) => `${x},${y}`));
+    const m = this.registry.get(this.registry.id(this.wireMaterial()));
+    return {
+      kind: 'wire',
+      cells: plan.cells,
+      blocked: plan.blocked,
+      ends: [this.endConnected(plan.a, onPath), this.endConnected(plan.b, onPath)],
+      color: m.color,
+    };
+  }
+
+  /** Ende verbunden: Portzelle, bestehende Leitung oder leitender Nachbar außerhalb der Route. */
+  private endConnected(e: Snap, onPath: Set<string>): boolean {
+    if (e.port) return true;
+    const g = this.sim.grid;
+    const free = (x: number, y: number): boolean => g.inBounds(x, y) && g.comp[g.index(x, y)] === 0 && this.registry.conductor[g.material[g.index(x, y)]!] === 1;
+    if (free(e.x, e.y)) return true;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      if (!onPath.has(`${e.x + dx},${e.y + dy}`) && free(e.x + dx, e.y + dy)) return true;
+    }
+    return false;
+  }
+
+  /** Fängt Bauteilanschlüsse (Außenzellen der Ports) und – knapp – vorhandene Leitungen. */
+  private snapCell(c: CellPoint): Snap {
+    const g = this.sim.grid;
+    const z = this.camera.zoom;
+    const r = Math.max(1, Math.ceil(SNAP_PX / z));
+    let best: Snap | null = null;
+    let bestD = Infinity;
+    for (const comp of this.sim.components) {
+      for (const p of ports(this.sim.catalog.def(comp.key), comp)) {
+        for (const [ox, oy] of p.outward) {
+          if (!g.inBounds(ox, oy) || g.comp[g.index(ox, oy)] !== 0) continue;
+          const d = Math.max(Math.abs(ox - c.x), Math.abs(oy - c.y));
+          if (d <= r && d < bestD) {
+            bestD = d;
+            best = { x: ox, y: oy, port: true, horizontal: ox !== p.cell[0] };
+          }
+        }
+      }
+    }
+    if (best) return best;
+    const r2 = Math.max(0, Math.round(10 / z));
+    for (let d = 0; d <= r2; d++) {
+      for (let y = c.y - d; y <= c.y + d; y++) {
+        for (let x = c.x - d; x <= c.x + d; x++) {
+          if (Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) !== d || !g.inBounds(x, y)) continue;
+          const i = g.index(x, y);
+          if (g.comp[i] === 0 && this.registry.conductor[g.material[i]!] === 1) return { x, y, port: false, horizontal: null };
+        }
+      }
+    }
+    return { x: c.x, y: c.y, port: false, horizontal: null };
+  }
+
+  private segmentPreview(c: CellPoint): Preview {
+    const cells = wireSegment(this.sim.grid, this.registry, c.x, c.y);
+    return cells.length > 0 ? { kind: 'segment', cells } : { kind: 'marker', x: c.x, y: c.y };
+  }
+
+  private movePreview(id: number, x: number, y: number, rot: Rotation | null): Preview {
+    const comp = this.sim.component(id);
+    if (!comp) return { kind: 'none' };
+    const r = rot ?? comp.rot;
+    const plan = this.sim.planMove(id, x, y, r, true);
+    return { kind: 'component', key: comp.key, x, y, rot: r, valid: plan.valid, wires: plan.wires.map((w) => ({ cells: w.cells, blocked: w.blocked })) };
+  }
+
+  /** Bauteil unter dem Finger, mit kleinem Fangbereich bei geringem Zoom. */
+  private componentNear(c: CellPoint): ComponentInstance | undefined {
+    const exact = this.componentAt(c);
+    if (exact) return exact;
+    const r = Math.min(3, Math.max(0, Math.round(8 / this.camera.zoom)));
+    let best: ComponentInstance | undefined;
+    let bestD = Infinity;
+    for (let y = c.y - r; y <= c.y + r; y++) {
+      for (let x = c.x - r; x <= c.x + r; x++) {
+        const comp = this.componentAt({ x, y });
+        const d = Math.max(Math.abs(x - c.x), Math.abs(y - c.y));
+        if (comp && d < bestD) {
+          best = comp;
+          bestD = d;
+        }
+      }
+    }
+    return best;
+  }
+
+  private inspectComponent(id: number): void {
+    const comp = this.sim.component(id);
+    if (!comp) return;
+    this.inspected = { x: comp.x, y: comp.y };
+    this.inspectedComp = id;
+    this.renderInspector();
   }
 
   private toolCancel(): void {
@@ -356,6 +591,8 @@ export class App {
       this.sim.enqueue({ kind: 'revert' });
     }
     this.heating = null;
+    this.moveDrag = null;
+    this.wireDrag = null;
     this.preview = { kind: 'none' };
     this.anchor = null;
     this.lastToolCell = null;
@@ -403,6 +640,7 @@ export class App {
 
   private inspect(c: CellPoint): void {
     this.inspected = this.sim.grid.inBounds(c.x, c.y) ? c : null;
+    this.inspectedComp = this.inspected ? (this.componentAt(c)?.id ?? null) : null;
     this.renderInspector();
   }
 
@@ -437,7 +675,7 @@ export class App {
       }
       if (cat === 'electric') {
         for (const d of this.sim.catalog.list) {
-          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym" style="background:rgb(${d.color.join(',')})">${esc(d.symbol)}</i><span>${esc(d.name)}</span></button>`;
+          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym${d.length === 1 ? ' short' : ''}" style="${symBg(d.color)}">${symbolSvg(d.model, d.length, { closed: true })}</i><span>${esc(d.name)}</span></button>`;
         }
       }
       html += '</div></div>';
@@ -454,7 +692,11 @@ export class App {
       if (!btn?.dataset.material) return;
       this.selectMaterial(btn.dataset.material);
       const t = this.settings.tool;
-      if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool' || t === 'place') this.selectTool(this.lastPaintTool);
+      const conductor = this.registry.conductor[this.registry.id(btn.dataset.material)] === 1;
+      if (t === 'wire' && conductor) {
+        this.settings.wireErase = false;
+        this.applySettingsToUi();
+      } else if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool' || t === 'place' || t === 'wire') this.selectTool(this.lastPaintTool);
     });
   }
 
@@ -468,10 +710,15 @@ export class App {
     });
     $(this.root, '#btn-undo').addEventListener('click', () => this.sim.enqueue({ kind: 'undo' }));
     $(this.root, '#btn-redo').addEventListener('click', () => this.sim.enqueue({ kind: 'redo' }));
-    $(this.root, '#btn-fit').addEventListener('click', () => this.camera.fit());
+    $(this.root, '#btn-fit').addEventListener('click', () => this.toggleWorkView());
     $(this.root, '#btn-balance').addEventListener('click', () => this.toggleSheet('#sheet-balance'));
     $(this.root, '#btn-view').addEventListener('click', () => this.cycleView());
     $(this.root, '#btn-rotate').addEventListener('click', () => this.rotate());
+    $(this.root, '#btn-wire-erase').addEventListener('click', () => {
+      this.settings.wireErase = !this.settings.wireErase;
+      this.preview = { kind: 'none' };
+      this.applySettingsToUi();
+    });
     $(this.root, '#btn-menu').addEventListener('click', () => this.openMenu());
     $(this.root, '#btn-palette').addEventListener('click', () => {
       this.settings.paletteOpen = !this.settings.paletteOpen;
@@ -488,6 +735,7 @@ export class App {
     });
     $(this.root, '#inspector-close').addEventListener('click', () => {
       this.inspected = null;
+      this.inspectedComp = null;
       this.renderInspector();
     });
   }
@@ -532,8 +780,11 @@ export class App {
         this.singleStep();
       } else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey) {
         this.cycleView();
+      } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && this.inspectedComp !== null && this.settings.tool !== 'place') {
+        this.rotateComponent(this.inspectedComp);
       } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && this.settings.tool === 'place') {
-        this.rotate();
+        if (this.inspectedComp !== null) this.rotateComponent(this.inspectedComp);
+        else this.rotate();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         this.sim.enqueue({ kind: e.shiftKey ? 'redo' : 'undo' });
@@ -559,10 +810,50 @@ export class App {
   }
 
   private selectTool(id: ToolId): void {
-    if (id !== 'pipette' && id !== 'hand') this.lastPaintTool = id === 'eraser' || id === 'heat' || id === 'cool' || id === 'place' ? this.lastPaintTool : id;
+    if (id !== 'pipette' && id !== 'hand') this.lastPaintTool = id === 'eraser' || id === 'heat' || id === 'cool' || id === 'place' || id === 'wire' ? this.lastPaintTool : id;
+    const prev = this.settings.tool;
     this.settings.tool = id;
     this.preview = { kind: 'none' };
     this.applySettingsToUi();
+    // Bauen braucht einen Maßstab, in dem Zellen und Anschlüsse tippbar sind.
+    if ((id === 'wire' || id === 'place') && prev !== 'wire' && prev !== 'place' && this.camera.zoom < WORK_ZOOM * 0.75) {
+      this.enterWorkView();
+      this.toast('Arbeitsansicht – zurück zur Übersicht oben rechts');
+    }
+  }
+
+  private enterWorkView(): void {
+    const comp = this.inspectedComp !== null ? this.sim.component(this.inspectedComp) : undefined;
+    const c = comp ? { x: comp.x + 0.5, y: comp.y + 0.5 } : this.camera.screenToWorld(this.camera.viewW / 2, this.camera.viewH / 2);
+    this.camera.centerOn(c.x, c.y, WORK_ZOOM);
+  }
+
+  /** Übersicht (ganze Welt) ↔ Arbeitsansicht (WORK_ZOOM um die Bildmitte). */
+  private toggleWorkView(): void {
+    if (this.camera.zoom > this.camera.fitLevel * 1.15) this.camera.fit();
+    else this.enterWorkView();
+    this.updateFitButton();
+  }
+
+  private updateFitButton(): void {
+    const btn = $(this.root, '#btn-fit');
+    const overview = this.camera.zoom <= this.camera.fitLevel * 1.15;
+    const state = overview ? 'overview' : 'work';
+    if (btn.dataset.state === state) return;
+    btn.dataset.state = state;
+    btn.innerHTML = icon(overview ? 'zoomin' : 'fit');
+    const label = overview ? 'Arbeitsansicht' : 'Ganze Welt zeigen';
+    btn.setAttribute('aria-label', label);
+    btn.title = overview ? 'Arbeitsansicht: hineinzoomen zum Bauen' : 'Übersicht: ganze Welt zeigen';
+  }
+
+  private rotateComponent(id: number): void {
+    const comp = this.sim.component(id);
+    if (!comp) return;
+    this.sim.enqueue({ kind: 'checkpoint' });
+    this.sim.enqueue({ kind: 'move-component', id, x: comp.x, y: comp.y, rot: ((comp.rot + 1) % 4) as Rotation, rewire: true });
+    this.sim.flushCommands();
+    this.dirty = true;
   }
 
   private cycleView(): void {
@@ -748,6 +1039,10 @@ export class App {
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-material]')) b.classList.toggle('active', s.tool !== 'place' && b.dataset.material === s.material);
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-component]')) b.classList.toggle('active', s.tool === 'place' && b.dataset.component === s.component);
     $(this.root, '#btn-rotate').hidden = s.tool !== 'place';
+    const we = $(this.root, '#btn-wire-erase');
+    we.hidden = s.tool !== 'wire';
+    we.classList.toggle('active', s.wireErase);
+    we.setAttribute('aria-pressed', String(s.wireErase));
     const info = toolInfo(s.tool);
     $<HTMLInputElement>(this.root, '#brush-size').value = String(s.size);
     $(this.root, '#brush-size-value').textContent = String(s.size);
@@ -761,13 +1056,16 @@ export class App {
     if (s.tool === 'place') {
       const d = this.sim.catalog.def(s.component);
       $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${d.color.join(',')})"></i>${esc(d.name)}`;
+    } else if (s.tool === 'wire') {
+      const w = this.registry.get(this.registry.id(this.wireMaterial()));
+      $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${w.color.join(',')})"></i>${esc(s.wireErase ? 'Segment entfernen' : w.name)}`;
     } else {
       $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${m.color.join(',')})"></i>${esc(s.tool === 'eraser' ? 'Luft' : m.name)}`;
     }
     $(this.root, '#btn-speed').textContent = `${formatSpeed(SPEEDS[s.speedIndex] ?? 1)}×`;
     this.root.classList.toggle('palette-closed', !s.paletteOpen);
     $(this.root, '#btn-palette').setAttribute('aria-pressed', String(s.paletteOpen));
-    $(this.root, '.hint').textContent = info.hint;
+    $(this.root, '.hint').textContent = s.tool === 'wire' && s.wireErase ? 'Tippen auf eine Leitung entfernt das Segment bis zur nächsten Abzweigung' : info.hint;
     this.renderer.viewMode = s.viewMode;
     const view = $(this.root, '#btn-view');
     const temp = s.viewMode === 'temperature';
@@ -793,6 +1091,7 @@ export class App {
     }
     ($(this.root, '#btn-undo') as HTMLButtonElement).disabled = !this.sim.history.canUndo && !this.sim.hasPending;
     ($(this.root, '#btn-redo') as HTMLButtonElement).disabled = !this.sim.history.canRedo;
+    this.updateFitButton();
     const tps = playing ? `${this.loop.tps.toFixed(0)} T/s` : 'Pause';
     $(this.root, '#stats').textContent = `${tps} · ${this.loop.fps.toFixed(0)} FPS${this.loop.overloaded ? ' · überlastet' : ''}`;
     $(this.root, '#stats').title = `Tick ${this.sim.tick} · Modellzeit ${this.sim.timeS.toFixed(1)} s`;
@@ -815,10 +1114,18 @@ export class App {
       this.inspectorKey = '';
       return;
     }
-    const comp = this.componentAt(c);
-    if (comp) {
-      box.hidden = false;
-      this.renderComponentInspector(comp);
+    if (this.inspectedComp !== null) {
+      const comp = this.sim.component(this.inspectedComp);
+      if (comp) {
+        box.hidden = false;
+        this.renderComponentInspector(comp);
+        return;
+      }
+      // Bauteil existiert nicht mehr (entfernt, Undo …)
+      this.inspected = null;
+      this.inspectedComp = null;
+      box.hidden = true;
+      this.inspectorKey = '';
       return;
     }
     this.inspectorKey = '';
@@ -852,12 +1159,13 @@ export class App {
         .map((p) => `<label class="param"><span>${esc(p.label)}</span><input type="number" inputmode="decimal" step="any" min="${p.min}" max="${p.max}" data-param="${p.key}"><em>${esc(p.unit)}</em></label>`)
         .join('');
       body.innerHTML = `
-        <div class="insp-title" data-comp="${comp.id}"><i style="background:rgb(${def.color.join(',')})"></i><strong>${esc(def.name)}</strong></div>
+        <div class="insp-title" data-comp="${comp.id}"><i class="sym${def.length === 1 ? ' short' : ''}" style="${symBg(def.color)}">${symbolSvg(def.model, def.length, { closed: true })}</i><strong>${esc(def.name)}</strong></div>
         <dl class="insp-values"></dl>
         ${params ? `<div class="params">${params}</div>` : ''}
         <div class="row insp-actions">
           ${def.model === 'switch' ? '<button data-act="toggle" class="primary"></button>' : ''}
           ${def.model === 'fuse' ? '<button data-act="reset">Zurücksetzen</button>' : ''}
+          ${def.length === 3 ? `<button data-act="rotate" title="Drehen (R), Anschlüsse werden nachgezogen">${icon('rotate')}Drehen</button>` : ''}
           <button data-act="remove" class="danger">Entfernen</button>
         </div>
         <p>${esc(def.description)}</p>`;
@@ -922,11 +1230,17 @@ export class App {
       const id = compId();
       if (!act || id === null) return;
       this.sim.enqueue({ kind: 'checkpoint' });
+      if (act === 'rotate') {
+        this.rotateComponent(id);
+        this.renderInspector();
+        return;
+      }
       if (act === 'toggle') this.sim.enqueue({ kind: 'component-toggle', id });
       else if (act === 'reset') this.sim.enqueue({ kind: 'component-reset', id });
       else if (act === 'remove') {
         this.sim.enqueue({ kind: 'remove-component', id });
         this.inspected = null;
+        this.inspectedComp = null;
       }
       this.sim.flushCommands();
       this.dirty = true;
@@ -1014,6 +1328,13 @@ export class App {
       energyResidualRelative: () => this.sim.ledger.energyResidualRelative(),
       energyExternal: () => this.sim.ledger.energyExternal,
       viewMode: () => this.renderer.viewMode,
+      view: (x: number, y: number, zoom: number) => this.camera.centerOn(x + 0.5, y + 0.5, zoom),
+      wireFlow: (x: number, y: number) => {
+        const f = this.renderer.wireFlows(this.sim);
+        const i = this.sim.grid.index(x, y);
+        return { right: f.right[i], down: f.down[i] };
+      },
+      inspectedComponent: () => this.inspectedComp,
       components: () => this.sim.components.map((c) => ({ id: c.id, key: c.key, x: c.x, y: c.y, rot: c.rot, closed: c.closed })),
       componentResult: (id: number) => {
         const r = this.sim.electric.results.get(id);
@@ -1022,6 +1343,11 @@ export class App {
     };
     (window as unknown as { __physicsFoundry: typeof hook }).__physicsFoundry = hook;
   }
+}
+
+/** Dunkler, eingefärbter Hintergrund für Schaltzeichen-Kacheln. */
+function symBg(c: readonly [number, number, number]): string {
+  return `background:rgb(${(c[0] * 0.45 + 14) | 0},${(c[1] * 0.45 + 16) | 0},${(c[2] * 0.45 + 20) | 0});border-color:rgb(${c[0] + 60},${c[1] + 60},${c[2] + 60})`;
 }
 
 function formatSpeed(v: number): string {
@@ -1090,6 +1416,7 @@ function loadSettings(): Settings {
       component: typeof p.component === 'string' && getDefaultCatalogSafe().has(p.component) ? p.component : DEFAULT_SETTINGS.component,
       rot: p.rot === 1 || p.rot === 2 || p.rot === 3 ? p.rot : 0,
       ambientExchange: p.ambientExchange === true,
+      wireErase: p.wireErase === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -1143,19 +1470,20 @@ function layoutHtml(): string {
     <div id="stats" class="stats" aria-live="off"></div>
     <button id="btn-view" class="icon-btn" title="Ansicht wechseln: Material / Temperatur / Elektrik (T)" aria-label="Ansicht wechseln" aria-pressed="false">${icon('thermo')}</button>
     <div class="legend" hidden aria-label="Temperaturskala">${legendHtml()}</div>
-    <div class="legend legend-electric" hidden aria-label="Potentialskala"><div class="legend-bar" style="background:linear-gradient(90deg, ${POTENTIAL_STOPS.map(([, c]) => `rgb(${c.join(',')})`).join(', ')})"></div><div class="legend-labels"><span style="left:0%" data-v="min"></span><span style="left:50%">0</span><span style="left:100%" data-v="max"></span></div><div class="legend-unit" data-v="unit"></div></div>
-    <aside class="inspector" hidden>
-      <button id="inspector-close" class="icon-btn small" aria-label="Inspektor schließen">${icon('close')}</button>
-      <div class="inspector-body"></div>
-    </aside>
+    <div class="legend legend-electric" hidden aria-label="Potentialskala"><div class="legend-bar" style="background:linear-gradient(90deg, ${POTENTIAL_STOPS.map(([, c]) => `rgb(${c.join(',')})`).join(', ')})"></div><div class="legend-labels"><span style="left:0%" data-v="min"></span><span style="left:50%">0</span><span style="left:100%" data-v="max"></span></div><div class="legend-unit" data-v="unit"></div><div class="legend-unit">Punkte: Strom (Tempo ~ log I)</div></div>
     <div class="toast" role="status" aria-live="polite"></div>
   </main>
+  <aside class="inspector" hidden aria-label="Inspektor">
+    <button id="inspector-close" class="icon-btn small" aria-label="Inspektor schließen">${icon('close')}</button>
+    <div class="inspector-body"></div>
+  </aside>
   <footer class="dock">
     <div class="tools" role="toolbar" aria-label="Werkzeuge"></div>
     <div class="options">
       <label class="size-control"><span>Größe</span><input id="brush-size" type="range" min="1" max="32" step="1" aria-label="Pinselgröße"><output id="brush-size-value"></output></label>
       <button id="btn-filled" class="chip" aria-pressed="false" title="Form gefüllt zeichnen">${icon('filled')}<span>Gefüllt</span></button>
       <button id="btn-rotate" class="chip" hidden title="Bauteil drehen (R)">${icon('rotate')}<span>Drehen</span></button>
+      <button id="btn-wire-erase" class="chip" hidden aria-pressed="false" title="Leitungssegment entfernen">${icon('cut')}<span>Entfernen</span></button>
       <span class="hint"></span>
       <button id="btn-palette" class="chip" aria-pressed="true" title="Materialpalette ein-/ausklappen"><span id="current-material"></span>${icon('palette')}</button>
     </div>

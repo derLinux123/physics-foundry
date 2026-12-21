@@ -22,6 +22,14 @@ export type WorldCommand =
   /** Bauteil mit Mittelzelle (x, y) platzieren; ersetzt das Material der belegten Zellen. */
   | { kind: 'place-component'; key: string; x: number; y: number; rot: Rotation }
   | { kind: 'remove-component'; id: number }
+  /**
+   * Bauteil verschieben und/oder drehen. Das Gehäuse nimmt seinen thermischen Zustand mit;
+   * die frei werdenden Zellen werden Luft. rewire: zuvor angeschlossene Ports werden mit
+   * einer rechtwinkligen Leitung aus dem Material der alten Anschlusszelle nachgezogen.
+   */
+  | { kind: 'move-component'; id: number; x: number; y: number; rot: Rotation; rewire: boolean }
+  /** Leitungssegment unter (x, y) entfernen (bis zur nächsten Abzweigung, siehe wireSegment). */
+  | { kind: 'erase-segment'; x: number; y: number }
   | { kind: 'component-param'; id: number; param: string; value: number }
   /** Schalter umlegen. */
   | { kind: 'component-toggle'; id: number }

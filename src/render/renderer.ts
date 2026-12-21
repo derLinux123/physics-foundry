@@ -4,6 +4,8 @@ import type { MaterialRegistry } from '../engine/materials/registry';
 import type { Camera } from '../input/camera';
 import type { Simulation } from '../engine/core/simulation';
 import { footprint, ports, type Rotation } from '../engine/electric/types';
+import { computeWireFlows, type WireFlows } from '../engine/electric/wires';
+import { symbolLayers } from './symbols';
 
 export type Preview =
   | { kind: 'none' }
@@ -12,7 +14,14 @@ export type Preview =
   | { kind: 'rect'; x0: number; y0: number; x1: number; y1: number; diameter: number; filled: boolean }
   | { kind: 'circle'; cx: number; cy: number; r: number; diameter: number; filled: boolean }
   | { kind: 'marker'; x: number; y: number }
-  | { kind: 'component'; key: string; x: number; y: number; rot: Rotation; valid: boolean };
+  | { kind: 'component'; key: string; x: number; y: number; rot: Rotation; valid: boolean; wires?: { cells: [number, number][]; blocked: boolean }[] }
+  /** Draht-Werkzeug: geplante Zellen, Sperren durch Bauteile, Anschlussstatus der Enden. */
+  | { kind: 'wire'; cells: [number, number][]; blocked: boolean; ends: [boolean, boolean]; color: readonly [number, number, number] }
+  /** Zu entfernendes Leitungssegment (Zellindizes). */
+  | { kind: 'segment'; cells: number[] };
+
+/** Ab diesem Zoom (CSS-Pixel je Zelle) werden Leitungen als Linien und Bauteile als Schaltzeichen gezeichnet. */
+export const DETAIL_ZOOM = 5;
 
 const FIRE_SHADES = 32;
 export type ViewMode = 'material' | 'temperature' | 'electric';
@@ -59,6 +68,8 @@ export class Renderer {
   lastVmax = 0;
   /** Ob in der letzten Elektrikansicht ein Massebezug existierte. */
   lastHasReference = false;
+  private flows: WireFlows | null = null;
+  private flowsKey = '';
   private dpr = 1;
   private cssW = 1;
   private cssH = 1;
@@ -155,8 +166,164 @@ export class Renderer {
     ctx.strokeStyle = '#3a4350';
     ctx.lineWidth = 1;
     ctx.strokeRect(o.x - 0.5, o.y - 0.5, grid.width * z + 1, grid.height * z + 1);
-    this.drawComponents(sim, camera);
+    const now = performance.now() / 1000;
+    if (this.viewMode !== 'temperature') this.drawWires(sim, camera, now);
+    this.drawComponents(sim, camera, now);
     this.drawPreview(camera, preview, sim);
+  }
+
+  /** Ströme in Leitungen (Knotenregel), zwischengespeichert bis zur nächsten Netzlösung. */
+  wireFlows(sim: Simulation): WireFlows {
+    const key = `${sim.electric.rebuilds}:${sim.electric.solves}:${sim.tick}:${sim.components.length}`;
+    if (!this.flows || key !== this.flowsKey) {
+      this.flows = computeWireFlows(sim.grid, sim.registry, sim.electric, sim.components, sim.catalog);
+      this.flowsKey = key;
+    }
+    return this.flows;
+  }
+
+  /** Sichtbarer Zellbereich (inklusive). */
+  private visibleRange(camera: Camera, w: number, h: number): [number, number, number, number] {
+    const x0 = Math.max(0, Math.floor(camera.x));
+    const y0 = Math.max(0, Math.floor(camera.y));
+    const x1 = Math.min(w - 1, Math.ceil(camera.x + camera.viewW / camera.zoom));
+    const y1 = Math.min(h - 1, Math.ceil(camera.y + camera.viewH / camera.zoom));
+    return [x0, y0, x1, y1];
+  }
+
+  /**
+   * Leiterzellen ab DETAIL_ZOOM als saubere Linien: Verbindungen nur zu leitenden 4er-Nachbarn
+   * und zu angeschlossenen Ports, Abzweigungen als Punkt. In der Elektrikansicht zusätzlich
+   * laufende Punkte für eindeutig bestimmte Leitungsströme.
+   */
+  private drawWires(sim: Simulation, camera: Camera, now: number): void {
+    const z = camera.zoom;
+    if (z < DETAIL_ZOOM) return;
+    const g = sim.grid;
+    const reg = this.registry;
+    const W = g.width;
+    const elec = this.viewMode === 'electric';
+    const el = sim.electric;
+    const [x0, y0, x1, y1] = this.visibleRange(camera, W, g.height);
+    const isWire = (i: number): boolean => g.comp[i] === 0 && reg.conductor[g.material[i]!] === 1;
+    // Port-Anschlusszellen: Leitungszelle → Portzellen, die zu ihr zeigen
+    const portLinks = new Map<number, number[]>();
+    for (const c of sim.components) {
+      for (const p of ports(sim.catalog.def(c.key), c)) {
+        for (const [ox, oy] of p.outward) {
+          if (!g.inBounds(ox, oy)) continue;
+          const o = g.index(ox, oy);
+          const list = portLinks.get(o) ?? [];
+          list.push(g.index(p.cell[0], p.cell[1]));
+          portLinks.set(o, list);
+        }
+      }
+    }
+    const paths = new Map<string, Path2D>();
+    const dots = new Map<string, Path2D>();
+    const bg = new Path2D();
+    const lw = Math.max(1.5, z * 0.3);
+    const ctr = (i: number): { x: number; y: number } => {
+      const x = i % W;
+      return camera.worldToScreen(x + 0.5, (i - x) / W + 0.5);
+    };
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * W + x;
+        if (!isWire(i)) continue;
+        let color: string;
+        if (elec) {
+          const n = el.cellNode[i]!;
+          if (n < 0 || el.nodeValid[n] === 0) color = 'rgb(240,80,220)';
+          else if (el.nodeRef[n] === 1) {
+            const [r, gg, b] = lerp(POTENTIAL_STOPS, el.nodeV[n]! / (this.lastVmax > 1e-9 ? this.lastVmax : 1));
+            color = `rgb(${(r * 0.6 + 100) | 0},${(gg * 0.6 + 100) | 0},${(b * 0.6 + 100) | 0})`;
+          } else color = 'rgb(235,200,110)';
+        } else {
+          const m = reg.get(g.material[i]!);
+          color = `rgb(${Math.min(255, m.color[0] + 50)},${Math.min(255, m.color[1] + 40)},${Math.min(255, m.color[2] + 30)})`;
+        }
+        let path = paths.get(color);
+        if (!path) {
+          path = new Path2D();
+          paths.set(color, path);
+        }
+        const s0 = camera.worldToScreen(x, y);
+        bg.rect(s0.x, s0.y, z, z);
+        const c0 = ctr(i);
+        let deg = 0;
+        const link = (j: number): void => {
+          const c1 = ctr(j);
+          path.moveTo(c0.x, c0.y);
+          path.lineTo((c0.x + c1.x) / 2, (c0.y + c1.y) / 2);
+        };
+        if (x > 0 && isWire(i - 1)) (link(i - 1), deg++);
+        if (x < W - 1 && isWire(i + 1)) (link(i + 1), deg++);
+        if (y > 0 && isWire(i - W)) (link(i - W), deg++);
+        if (y < g.height - 1 && isWire(i + W)) (link(i + W), deg++);
+        for (const pc of portLinks.get(i) ?? []) {
+          const c1 = ctr(pc);
+          path.moveTo(c0.x, c0.y);
+          path.lineTo(c1.x, c1.y);
+          deg++;
+        }
+        let d = dots.get(color);
+        if (!d) {
+          d = new Path2D();
+          dots.set(color, d);
+        }
+        const r = deg >= 3 ? lw * 0.95 : lw * 0.5;
+        d.moveTo(c0.x + r, c0.y);
+        d.arc(c0.x, c0.y, r, 0, Math.PI * 2);
+      }
+    }
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12,14,18,0.72)';
+    ctx.fill(bg);
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'butt';
+    for (const [color, path] of paths) {
+      ctx.strokeStyle = color;
+      ctx.stroke(path);
+    }
+    for (const [color, d] of dots) {
+      ctx.fillStyle = color;
+      ctx.fill(d);
+    }
+    if (elec) {
+      const f = this.wireFlows(sim);
+      const flow = new Path2D();
+      const rd = Math.max(1.3, z * 0.11);
+      const add = (a: number, b: number, I: number): void => {
+        if (!Number.isFinite(I) || Math.abs(I) < 1e-6) return;
+        let ph = (now * flowSpeed(Math.abs(I))) % 1;
+        if (I < 0) ph = 1 - ph;
+        const ca = ctr(a);
+        const cb = ctr(b);
+        const px = ca.x + (cb.x - ca.x) * ph;
+        const py = ca.y + (cb.y - ca.y) * ph;
+        flow.moveTo(px + rd, py);
+        flow.arc(px, py, rd, 0, Math.PI * 2);
+      };
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * W + x;
+          if (!isWire(i)) continue;
+          if (x < W - 1) add(i, i + 1, f.right[i]!);
+          if (y < g.height - 1) add(i, i + W, f.down[i]!);
+          for (const p of f.intoPort.get(i) ?? []) {
+            const c = sim.component(p.comp);
+            if (!c) continue;
+            const pp = ports(sim.catalog.def(c.key), c)[p.port];
+            if (pp) add(i, g.index(pp.cell[0], pp.cell[1]), p.current);
+          }
+        }
+      }
+      ctx.fillStyle = '#fff4b8';
+      ctx.fill(flow);
+    }
+    ctx.restore();
   }
 
   private fillElectric(sim: Simulation): void {
@@ -192,12 +359,13 @@ export class Renderer {
     }
   }
 
-  private drawComponents(sim: Simulation, camera: Camera): void {
+  private drawComponents(sim: Simulation, camera: Camera, now: number): void {
     if (sim.components.length === 0) return;
     const ctx = this.ctx;
     const z = camera.zoom;
     const elec = this.viewMode === 'electric';
     const temp = this.viewMode === 'temperature';
+    const detail = z >= DETAIL_ZOOM;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -212,48 +380,67 @@ export class Renderer {
       const b = camera.worldToScreen(x1, y1);
       const w = b.x - a.x;
       const h = b.y - a.y;
-      const res = sim.electric.results.get(c.id);
-      let [cr, cg, cb] = def.color;
-      if (def.model === 'lamp' && res && !c.broken) {
-        const f = Math.max(0, Math.min(1, res.p / c.params.ratedPower!));
-        cr += (255 - cr) * f;
-        cg += (240 - cg) * f;
-        cb += (150 - cb) * f;
-        if (f > 0.02) {
-          ctx.fillStyle = `rgba(255,230,140,${0.35 * f})`;
-          ctx.beginPath();
-          ctx.arc(a.x + w / 2, a.y + h / 2, Math.max(w, h) * (0.6 + f), 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      if (!temp) {
-        ctx.fillStyle = `rgb(${cr | 0},${cg | 0},${cb | 0})`;
-        ctx.fillRect(a.x, a.y, w, h);
-      }
-      ctx.strokeStyle = c.broken ? '#ff5050' : res?.status === 'invalid' ? '#ff40d0' : 'rgba(255,255,255,0.75)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(a.x + 0.5, a.y + 0.5, w - 1, h - 1);
       const cx = a.x + w / 2;
       const cy = a.y + h / 2;
-      if (z >= 5) {
-        ctx.fillStyle = '#fff';
-        ctx.font = `600 ${Math.min(14, Math.max(8, z * 0.9))}px system-ui, sans-serif`;
-        let sym = def.symbol;
-        if (def.model === 'switch') sym = c.closed ? 'S–' : 'S/';
-        if (def.model === 'fuse' && c.blown) sym = 'F×';
-        ctx.fillText(sym, cx, cy);
-        if (def.model === 'source' || def.model === 'battery' || def.model === 'voltmeter' || def.model === 'ammeter') {
-          const pp = ports(def, c);
-          const pa = camera.worldToScreen(pp[0]!.cell[0] + 0.5, pp[0]!.cell[1] + 0.5);
-          const pb = camera.worldToScreen(pp[1]!.cell[0] + 0.5, pp[1]!.cell[1] + 0.5);
-          ctx.font = `700 ${Math.min(12, Math.max(7, z * 0.8))}px system-ui, sans-serif`;
-          if (def.model === 'ammeter') {
-            ctx.fillText('›', pb.x, pb.y);
+      if (cx < -3 * z || cy < -3 * z || cx > this.cssW + 3 * z || cy > this.cssH + 3 * z) continue;
+      const res = sim.electric.results.get(c.id);
+      const lit = def.model === 'lamp' && res && !c.broken ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : 0;
+      const hot = def.model === 'heater' && res && !c.broken ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : 0;
+      if (lit > 0.02) {
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * (0.5 + lit));
+        grad.addColorStop(0, `rgba(255,236,150,${0.55 * lit})`);
+        grad.addColorStop(1, 'rgba(255,236,150,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(w, h) * (0.5 + lit), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const [cr, cg, cb] = def.color;
+      if (!detail) {
+        if (!temp) {
+          ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+          ctx.fillRect(a.x, a.y, w, h);
+        }
+      } else {
+        // Gehäuse: dunkle, eingefärbte Platte mit Rand
+        const inset = Math.max(0.5, z * 0.06);
+        const rr = Math.min(w, h) * 0.28;
+        ctx.beginPath();
+        ctx.roundRect(a.x + inset, a.y + inset, w - 2 * inset, h - 2 * inset, rr);
+        if (!temp) {
+          ctx.fillStyle = `rgb(${(cr * 0.45 + 14) | 0},${(cg * 0.45 + 16) | 0},${(cb * 0.45 + 20) | 0})`;
+          ctx.fill();
+        }
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = c.broken ? '#ff5050' : res?.status === 'invalid' ? '#ff40d0' : `rgba(${cr + 60},${cg + 60},${cb + 60},0.9)`;
+        ctx.stroke();
+        // Schaltzeichen
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((c.rot * Math.PI) / 2);
+        const sc = z / 10;
+        ctx.scale(sc, sc);
+        ctx.translate(def.length === 3 ? -15 : -5, -5);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const line = c.broken ? '#9aa3ad' : '#e9eef4';
+        let accent = '#ffd479';
+        if (def.model === 'lamp') accent = lit > 0.02 ? `rgb(255,${(200 + 50 * lit) | 0},${(90 + 120 * lit) | 0})` : '#a89a70';
+        if (def.model === 'heater') accent = `rgb(${(170 + 85 * hot) | 0},${(120 - 60 * hot) | 0},${(90 - 50 * hot) | 0})`;
+        if (def.model === 'source' || def.model === 'battery') accent = '#ff9a7a';
+        for (const l of symbolLayers(def.model, { closed: c.closed, blown: c.blown })) {
+          const col = l.role === 'accent' ? accent : line;
+          const p = new Path2D(l.d);
+          if (l.fill) {
+            ctx.fillStyle = col;
+            ctx.fill(p);
           } else {
-            ctx.fillText('+', pb.x, pb.y);
-            ctx.fillText('−', pa.x, pa.y);
+            ctx.strokeStyle = col;
+            ctx.lineWidth = Math.max(l.w, 1.2 / sc);
+            ctx.stroke(p);
           }
         }
+        ctx.restore();
       }
       if (c.broken) {
         ctx.strokeStyle = '#ff5050';
@@ -265,27 +452,45 @@ export class Renderer {
         ctx.lineTo(a.x, b.y);
         ctx.stroke();
       }
-      // Ports
+      // Ports: grün verbunden, orange offen
       const conn = res?.connected ?? [];
-      ports(def, c).forEach((p, k) => {
-        if (def.length === 1) return;
-        const o = p.outward[0]!;
-        const m = camera.worldToScreen((p.cell[0] + o[0]) / 2 + 0.5, (p.cell[1] + o[1]) / 2 + 0.5);
-        ctx.fillStyle = conn[k] ? '#5fd38d' : '#f0a030';
+      if (def.length === 3) {
+        ports(def, c).forEach((p, k) => {
+          const o = p.outward[0]!;
+          const m = camera.worldToScreen((p.cell[0] + o[0]) / 2 + 0.5, (p.cell[1] + o[1]) / 2 + 0.5);
+          ctx.fillStyle = conn[k] ? '#5fd38d' : '#f0a030';
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, Math.max(1.5, Math.min(4, z * 0.22)), 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+      // Strom durch das Bauteil (Elektrikansicht): laufende Punkte von A nach B
+      if (elec && detail && res && res.status !== 'invalid' && def.length === 3 && Math.abs(res.i) > 1e-6) {
+        const rd = Math.max(1.3, z * 0.11);
+        let ph = (now * flowSpeed(Math.abs(res.i))) % 1;
+        if (res.i < 0) ph = 1 - ph;
+        ctx.fillStyle = '#fff4b8';
         ctx.beginPath();
-        ctx.arc(m.x, m.y, Math.max(1.5, Math.min(3.5, z * 0.25)), 0, Math.PI * 2);
+        for (let k = 0; k < 2; k++) {
+          const pa = camera.worldToScreen(cells[k]![0] + 0.5, cells[k]![1] + 0.5);
+          const pb = camera.worldToScreen(cells[k + 1]![0] + 0.5, cells[k + 1]![1] + 0.5);
+          const px = pa.x + (pb.x - pa.x) * ph;
+          const py = pa.y + (pb.y - pa.y) * ph;
+          ctx.moveTo(px + rd, py);
+          ctx.arc(px, py, rd, 0, Math.PI * 2);
+        }
         ctx.fill();
-      });
+      }
       // Messwerte
       let label: string | null = null;
       if (def.model === 'voltmeter') label = res && res.reading !== null ? `${fmt(res.reading)} V` : '— V';
       else if (def.model === 'ammeter') label = res && res.reading !== null && res.status !== 'invalid' ? `${fmt(res.reading)} A` : '— A';
       else if (elec && res && def.model !== 'ground') label = res.status === 'invalid' ? '⚠' : `${fmt(Math.abs(res.i))} A`;
-      if (label) {
+      if (label && z >= 3) {
         ctx.font = '600 11px ui-monospace, Menlo, monospace';
         const tw = ctx.measureText(label).width + 6;
         const ly = a.y - 9;
-        ctx.fillStyle = 'rgba(10,12,15,0.8)';
+        ctx.fillStyle = 'rgba(10,12,15,0.85)';
         ctx.fillRect(cx - tw / 2, ly - 7, tw, 14);
         ctx.fillStyle = res?.status === 'invalid' ? '#ff80e0' : '#e6edf3';
         ctx.fillText(label, cx, ly);
@@ -338,11 +543,57 @@ export class Renderer {
         ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
         break;
       }
+      case 'wire': {
+        ctx.setLineDash([]);
+        const [r, gg, b] = p.color;
+        ctx.fillStyle = p.blocked ? 'rgba(255,90,90,0.35)' : `rgba(${r},${gg},${b},0.55)`;
+        for (const [x, y] of p.cells) {
+          const s = camera.worldToScreen(x, y);
+          ctx.fillRect(s.x, s.y, z, z);
+        }
+        ctx.strokeStyle = p.blocked ? 'rgba(255,120,120,0.95)' : 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = Math.max(1.5, z * 0.18);
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        p.cells.forEach(([x, y], k) => {
+          const s = c(x, y);
+          if (k === 0) ctx.moveTo(s.x, s.y);
+          else ctx.lineTo(s.x, s.y);
+        });
+        ctx.stroke();
+        const ends = [p.cells[0]!, p.cells[p.cells.length - 1]!];
+        ends.forEach(([x, y], k) => {
+          const s = c(x, y);
+          ctx.fillStyle = p.ends[k] ? '#5fd38d' : '#f0a030';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, Math.max(3, z * 0.35), 0, Math.PI * 2);
+          ctx.fill();
+        });
+        break;
+      }
+      case 'segment': {
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,80,80,0.55)';
+        ctx.strokeStyle = 'rgba(255,140,140,0.95)';
+        const W = sim.grid.width;
+        for (const i of p.cells) {
+          const s = camera.worldToScreen(i % W, Math.floor(i / W));
+          ctx.fillRect(s.x, s.y, z, z);
+        }
+        break;
+      }
       case 'component': {
         if (!sim.catalog.has(p.key)) break;
         const def = sim.catalog.def(p.key);
         const cells = footprint(def, p);
         ctx.setLineDash([]);
+        for (const w of p.wires ?? []) {
+          ctx.fillStyle = w.blocked ? 'rgba(255,90,90,0.4)' : 'rgba(230,150,90,0.55)';
+          for (const [x, y] of w.cells) {
+            const s = camera.worldToScreen(x, y);
+            ctx.fillRect(s.x, s.y, z, z);
+          }
+        }
         ctx.strokeStyle = p.valid ? 'rgba(255,255,255,0.9)' : 'rgba(255,90,90,0.9)';
         ctx.fillStyle = p.valid ? 'rgba(255,255,255,0.25)' : 'rgba(255,90,90,0.25)';
         for (const [x, y] of cells) {
@@ -393,6 +644,11 @@ function buildFirePalette(): Uint32Array {
     p[i] = rgba(230 + 25 * t, 70 + 150 * t * t, 20 + 60 * t * t * t);
   }
   return p;
+}
+
+/** Darstellungstempo der Strompunkte in Zellen/s: logarithmisch im Strombetrag (rein qualitativ). */
+export function flowSpeed(absI: number): number {
+  return Math.max(0.35, Math.min(6, 1.5 + 1.2 * Math.log10(absI)));
 }
 
 function fmt(v: number): string {

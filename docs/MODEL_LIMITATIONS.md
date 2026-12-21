@@ -50,6 +50,8 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | E8 | **Sicherung** löst nach 3 Ticks (0,1 s) über Auslösestrom aus (keine I²t-Kennlinie). | – |
 | E9 | **Übertemperatur** (Gehäuse über Grenzwert, z. B. Netzteil 127 °C, Widerstand 327 °C) zerstört ein Bauteil dauerhaft (offen). Sehr große Leistungen können eine Gehäusezelle in einem Tick weit über 5000 K erhitzen, bevor das Bauteil öffnet. | Energie bleibt korrekt gebucht; Temperaturen sind dann unrealistisch. |
 | E10 | **Alle Massepunkte sind verbunden** (gemeinsamer Bezug). Potentiale werden nur in Netzinseln mit Masse angezeigt; Spannungen an Bauteilen gelten immer. | – |
+| E12 | **Ströme in Leitungen** sind nur anzeigbar, wo sie eindeutig aus den Bauteilströmen folgen (baumförmiges Leitungsstück, höchstens eine Masse daran). In Maschen ist die Aufteilung bei idealen Leitern unbestimmt; dort werden keine Strompunkte gezeigt. Das Tempo der Punkte ist logarithmisch und nur qualitativ. | Anzeige, keine Physik. |
+| E13 | **Verschieben/Drehen** ist ein externer Eingriff: alte Gehäusezellen werden Luft, neue Zellen werden ersetzt (Material dort geht wie beim Malen verloren), die Gehäusetemperatur wird mitgenommen. Nachgezogene Leitungen sind einfache L-Wege und können andere Leitungen berühren (Vorschau zeigt sie). | Alles als „Werkzeuge“ gebucht. |
 | E11 | **Quasistatisch:** Das Netz wird jeden Tick als Gleichstromnetz gelöst; keine Kapazitäten, Induktivitäten, Ein-/Ausschaltvorgänge, kein Wechselstrom. | Schaltvorgänge wirken sofort. |
 
 ## Bedienung / Plattform

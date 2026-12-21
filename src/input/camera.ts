@@ -31,6 +31,31 @@ export class Camera {
     this.fitZoom = Math.min(this.viewW / this.worldW, this.viewH / this.worldH);
   }
 
+  /** Zoom, bei dem die ganze Welt passt. */
+  get fitLevel(): number {
+    return this.fitZoom;
+  }
+
+  /** Setzt den Zoom und zentriert den Weltpunkt (wx, wy). */
+  centerOn(wx: number, wy: number, zoom: number): void {
+    this.zoom = Math.min(this.maxZoom, Math.max(this.minZoom, zoom));
+    this.x = wx - this.viewW / this.zoom / 2;
+    this.y = wy - this.viewH / this.zoom / 2;
+    this.clamp();
+  }
+
+  /** Verschiebt minimal, sodass der Weltpunkt mit Rand (CSS-Pixel) sichtbar ist. */
+  ensureVisible(wx: number, wy: number, margin: number): void {
+    const s = this.worldToScreen(wx, wy);
+    let dx = 0;
+    let dy = 0;
+    if (s.x < margin) dx = margin - s.x;
+    else if (s.x > this.viewW - margin) dx = this.viewW - margin - s.x;
+    if (s.y < margin) dy = margin - s.y;
+    else if (s.y > this.viewH - margin) dy = this.viewH - margin - s.y;
+    if (dx !== 0 || dy !== 0) this.pan(dx, dy);
+  }
+
   get minZoom(): number {
     return this.fitZoom * 0.5;
   }

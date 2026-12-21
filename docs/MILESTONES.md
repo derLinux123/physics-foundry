@@ -8,6 +8,7 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M1 – Materialwelt | ✅ abgenommen | Freies Zeichnen, Bewegung, reproduzierbare Interaktion |
 | M2 – Thermodynamik | ✅ abgenommen | Wärmefluss, reversible Phasenwechsel |
 | M3 – Elektrik DC | ✅ umgesetzt, wartet auf Abnahme | prüfbare Serien-/Parallelschaltungen |
+| M3.1 – Bauen und Lesbarkeit | ✅ umgesetzt, wartet auf Abnahme (zusammen mit M3) | Stromkreise auf dem Handy sauber bauen und lesen |
 | M4 – Mechanik | ⏳ offen | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz | ⏳ offen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ⏳ offen | eigenes Modellkraftwerk baubar |
@@ -58,6 +59,16 @@ Offen aus dem M2-Vorschlag: Profiling auf echtem iPhone (👤), ggf. Web Worker.
 - Verlustwärme I²R geht als Energie in die Gehäusezellen und weiter über das Wärmefeld; Bauteile werden bei Übertemperatur dauerhaft offen. Batterieladung ist Teil der Energiebilanz, Netzteilenergie wird als extern gebucht.
 - Werkzeug „Bauteil“ mit Vorschau und Port-Markierungen, Inspektor mit Messwerten, Parametern, Schalten, Rücksetzen, Entfernen; Elektrikansicht (Potential gegen Masse); Bilanzblatt mit elektrischen Leistungen.
 - Speicherformat v3 mit Bauteilen; v1/v2 werden weiter gelesen.
+
+## M3.1 – Bauen und Lesbarkeit (umgesetzt)
+
+Zwischenrunde nach Nutzerrückmeldung zu M3 („Pixelbrei“, Bauteile kaum unterscheidbar, Inspektor verdeckt die Welt). Physik unverändert; dieselbe Bedienung dient später Wellen (M4) und Rohren (M5).
+
+1. **Draht-Werkzeug:** Ziehen erzeugt eine rechtwinklige Leitung, genau 1 Zelle breit (L-Führung, Knick nach Portachse bzw. Zugrichtung, weicht automatisch auf die andere Knickrichtung aus, wenn ein Bauteil im Weg ist). Enden rasten an Bauteilanschlüssen und vorhandenen Leitungen ein; Vorschau mit grün/orange markierten Enden. Modus „Entfernen“ löscht ein Segment bis zur nächsten Abzweigung (Befehl `erase-segment`). Material: gewählter Leiter, sonst Kupfer.
+2. **Lesbarkeit:** eigene Schaltzeichen-Piktogramme je Bauteil (Canvas und Palette aus denselben Pfaddaten, `src/render/symbols.ts`), Schalterstellung und ausgelöste Sicherung sichtbar, Lampe leuchtet, Heizwendel glüht. Leiter werden ab 5 px/Zelle als saubere Linien mit Abzweigpunkten gezeichnet. Elektrikansicht: laufende Punkte für Ströme in Bauteilen und – wo eindeutig bestimmbar – in Leitungen (Knotenregel, `engine/electric/wires.ts`).
+3. **Arbeitsmaßstab:** Wahl von Draht oder Bauteil zoomt bei Bedarf auf 14 px/Zelle; der Knopf oben rechts wechselt Übersicht ↔ Arbeitsansicht.
+4. **Bauteile bearbeiten:** Bauteil mit dem Bauteil-Werkzeug ziehen verschiebt es, „Drehen“ im Inspektor (oder R) dreht es an Ort und Stelle. Angeschlossene Leitungen werden rechtwinklig nachgezogen (Befehl `move-component`); das Gehäuse nimmt seine Temperatur mit.
+5. **Inspektor:** auf Telefonen ein Blatt zwischen Welt und Werkzeugleiste – die Welt wird kleiner statt verdeckt, das geöffnete Bauteil bleibt sichtbar. Auf breiten Bildschirmen schwebend wie bisher.
 
 ## Nächster Meilenstein: M4 – Mechanik (Vorschlag)
 

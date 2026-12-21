@@ -61,6 +61,8 @@ Stufe 4 der Bible (Signale) folgt mit M7.
 - Bauteilinstanzen leben in `Simulation.components` (sortiert nach ID); ihre Zellen sind im Raster Material `housing`, `grid.comp` hält die Bauteil-ID je Zelle. Damit liegen Wärme und Masse eines Bauteils im Raster (Single Source of Truth); das Netz hält nur abgeleitete Größen (Knoten, Potentiale, Ströme).
 - `grid.comp` und die Bauteilliste sind Teil der Undo-Schnappschüsse (`WorldSnapshot`) und der Spielstände.
 - Die Topologie (`cellNode`, Portknoten) wird nur bei `electric.dirty` neu aufgebaut: Malen/Löschen von Leitern, Platzieren/Entfernen von Bauteilen, Undo/Laden. Leiter dürfen sich nicht bewegen oder umwandeln (Registry prüft das).
+- `wires.ts`: Leitungssegmente (für „Segment entfernen“) und Leitungsströme per Knotenregel auf baumförmigen Leiterstücken (nur Anzeige, NaN = unbestimmt). `Simulation.planMove()` plant Verschieben/Drehen inkl. nachzuziehender Leitungen; dieselbe Planung speist Vorschau und Befehl.
+- Darstellung: `render/symbols.ts` enthält die Schaltzeichen als SVG-Pfade (Canvas via `Path2D`, Palette als Inline-SVG). Ab `DETAIL_ZOOM` zeichnet der Renderer Leiter als Linien und Bauteile als Schaltzeichen.
 - Messwerte nach Eingriffen im Pausenzustand: `flushCommands()` löst das Netz ohne Zeitfortschritt und ohne Buchung neu.
 
 ## Externe Eingriffe

@@ -3,9 +3,10 @@ import { CONTACT_RULES } from '../../content/materials/reactions';
 import { FUSE_TRIP_TICKS } from '../../content/components';
 import { ComponentCatalog, getDefaultCatalog } from '../electric/catalog';
 import { ElectricNetwork } from '../electric/network';
-import { cloneComponent, footprint, type ComponentInstance, type Rotation } from '../electric/types';
+import { cloneComponent, footprint, ports, type ComponentInstance, type Rotation } from '../electric/types';
 import { stepMovement } from '../grid/movement';
-import { forCircle, forFloodRegion, forRect, forStroke } from '../grid/shapes';
+import { forCircle, forFloodRegion, forRect, forStroke, orthoRoute } from '../grid/shapes';
+import { wireSegment } from '../electric/wires';
 import { WorldGrid, type GridSnapshot } from '../grid/world';
 import { stepCombustion } from '../materials/combustion';
 import { stepContactReactions } from '../materials/reactions';
@@ -33,6 +34,15 @@ export interface SimulationOptions {
 }
 
 /** Vollständiger, wiederherstellbarer Zustand für Undo/Redo. */
+/** Ergebnis von Simulation.planMove: Zielzellen und nachzuziehende Leitungen. */
+export interface MovePlan {
+  valid: boolean;
+  /** Grund, falls ungültig. */
+  reason: string;
+  cells: [number, number][];
+  wires: { material: number; cells: [number, number][]; blocked: boolean }[];
+}
+
 export interface WorldSnapshot {
   grid: GridSnapshot;
   components: ComponentInstance[];
@@ -239,6 +249,12 @@ export class Simulation {
       case 'remove-component':
         this.removeComponent(c.id);
         return;
+      case 'move-component':
+        this.moveComponent(c.id, c.x, c.y, c.rot, c.rewire);
+        return;
+      case 'erase-segment':
+        for (const i of wireSegment(g, this.registry, c.x, c.y)) this.paintIndex(i, this.registry.airId, false);
+        return;
       case 'component-param': {
         const comp = this.component(c.id);
         if (!comp) return;
@@ -332,6 +348,110 @@ export class Simulation {
       this.paintIndex(i, this.registry.airId, true);
     }
     this.ledger.energyExternal -= comp.charge;
+    this.electric.results.delete(id);
+    this.electric.dirty = true;
+  }
+
+  /**
+   * Plant das Verschieben/Drehen eines Bauteils, ohne etwas zu ändern (auch für die Vorschau).
+   * Leitungen werden nur für Ports nachgezogen, die vorher an einer freien Leiterzelle lagen
+   * und deren neue Außenzelle noch kein Leiter ist. Die Route verlässt den Port in seiner Achse.
+   */
+  planMove(id: number, x: number, y: number, rot: Rotation, rewire: boolean): MovePlan {
+    const g = this.grid;
+    const reg = this.registry;
+    const comp = this.component(id);
+    const none: MovePlan = { valid: false, reason: 'Bauteil nicht gefunden.', cells: [], wires: [] };
+    if (!comp || !Number.isInteger(x) || !Number.isInteger(y) || ![0, 1, 2, 3].includes(rot)) return none;
+    const def = this.catalog.def(comp.key);
+    const cells = footprint(def, { x, y, rot });
+    for (const [cx, cy] of cells) {
+      if (!g.inBounds(cx, cy)) return { ...none, reason: 'Bauteil passt dort nicht in die Welt.', cells };
+      const o = g.comp[g.index(cx, cy)]!;
+      if (o !== 0 && o !== id) return { ...none, reason: 'Platz ist bereits von einem Bauteil belegt.', cells };
+    }
+    const wires: MovePlan['wires'] = [];
+    if (rewire) {
+      const inNew = new Set(cells.map(([cx, cy]) => g.index(cx, cy)));
+      const isFreeConductor = (px: number, py: number): boolean => {
+        if (!g.inBounds(px, py)) return false;
+        const i = g.index(px, py);
+        return g.comp[i] === 0 && reg.conductor[g.material[i]!] === 1;
+      };
+      const oldPorts = ports(def, comp);
+      const newPorts = ports(def, { x, y, rot });
+      oldPorts.forEach((op, k) => {
+        const np = newPorts[k]!;
+        // Masse: nur der erste angeschlossene Nachbar wird nachgezogen.
+        for (let j = 0; j < op.outward.length; j++) {
+          const [ox, oy] = op.outward[j]!;
+          if (!isFreeConductor(ox, oy)) continue;
+          const [nx, ny] = np.outward[j]!;
+          if (inNew.has(g.index(ox, oy)) || !g.inBounds(nx, ny)) break;
+          if (isFreeConductor(nx, ny) || (nx === ox && ny === oy)) break;
+          const horizontal = nx !== np.cell[0];
+          const isBlocked = (route: [number, number][]): boolean =>
+            route.some(([rx, ry]) => {
+              if (!g.inBounds(rx, ry)) return true;
+              const i = g.index(rx, ry);
+              if (inNew.has(i)) return true;
+              const o = g.comp[i]!;
+              return o !== 0 && o !== id;
+            });
+          // Kandidaten: erst in Portachse, dann quer; sonst umgekehrt; sonst 1–2 Zellen
+          // aus dem Port heraus und dann abknicken.
+          const dx = nx - np.cell[0];
+          const dy = ny - np.cell[1];
+          const candidates: [number, number][][] = [orthoRoute(nx, ny, ox, oy, horizontal), orthoRoute(nx, ny, ox, oy, !horizontal)];
+          for (const k of [1, 2]) {
+            const sx = nx + dx * k;
+            const sy = ny + dy * k;
+            const stub = orthoRoute(nx, ny, sx, sy, horizontal);
+            for (const h of [!horizontal, horizontal]) candidates.push([...stub, ...orthoRoute(sx, sy, ox, oy, h).slice(1)]);
+          }
+          const route = candidates.find((r) => !isBlocked(r)) ?? candidates[0]!;
+          wires.push({ material: g.material[g.index(ox, oy)]!, cells: route, blocked: isBlocked(route) });
+          break;
+        }
+      });
+    }
+    return { valid: true, reason: '', cells, wires };
+  }
+
+  private moveComponent(id: number, x: number, y: number, rot: Rotation, rewire: boolean): void {
+    const plan = this.planMove(id, x, y, rot, rewire);
+    const comp = this.component(id);
+    if (!comp) return;
+    if (!plan.valid) {
+      this.notices.push(plan.reason);
+      return;
+    }
+    const g = this.grid;
+    const reg = this.registry;
+    const l = this.ledger;
+    const def = this.catalog.def(comp.key);
+    const old = footprint(def, comp).map(([cx, cy]) => g.index(cx, cy));
+    const temps = old.map((i) => g.temperature[i]!);
+    for (const i of old) {
+      g.comp[i] = 0;
+      this.paintIndex(i, reg.airId, true);
+    }
+    comp.x = x;
+    comp.y = y;
+    comp.rot = rot;
+    const housing = reg.id('housing');
+    plan.cells.forEach(([cx, cy], k) => {
+      const i = g.index(cx, cy);
+      this.paintIndex(i, housing, true);
+      g.comp[i] = id;
+      // Das Gehäuse nimmt seine Temperatur mit (als Eingriff gebucht).
+      const e0 = cellEnergy(g, reg, i);
+      g.temperature[i] = temps[k]!;
+      g.latent[i] = 0;
+      addEnergy(g, reg, i, 0, null);
+      l.energyExternal += cellEnergy(g, reg, i) - e0;
+    });
+    for (const w of plan.wires) for (const [cx, cy] of w.cells) this.paint(cx, cy, w.material);
     this.electric.results.delete(id);
     this.electric.dirty = true;
   }

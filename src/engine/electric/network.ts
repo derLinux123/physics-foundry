@@ -53,6 +53,8 @@ export class ElectricNetwork {
   dirty = true;
   /** Anzahl Neuaufbauten (Diagnose/Test). */
   rebuilds = 0;
+  /** Anzahl Lösungen (z. B. zum Zwischenspeichern abgeleiteter Größen in der Anzeige). */
+  solves = 0;
   private portNodes = new Map<number, number[]>();
   private portConnected = new Map<number, boolean[]>();
 
@@ -184,6 +186,7 @@ export class ElectricNetwork {
    * Batterie im nächsten Tick genug Ladung hat; es wird nichts gebucht.
    */
   solve(comps: readonly ComponentInstance[], cat: ComponentCatalog, dt: number): ElectricTotals {
+    this.solves++;
     const modes = new Map<number, SourceMode>();
     const empty = new Set<number>();
     for (const c of comps) {

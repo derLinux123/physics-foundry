@@ -108,3 +108,35 @@ export function forFloodRegion(width: number, height: number, material: Uint8Arr
     }
   }
 }
+
+/**
+ * Rechtwinklige Leitungsführung von (ax, ay) nach (bx, by): erst entlang der einen Achse,
+ * dann entlang der anderen. Liefert jede Zelle genau einmal, 4er-zusammenhängend.
+ */
+export function orthoRoute(ax: number, ay: number, bx: number, by: number, horizontalFirst: boolean): [number, number][] {
+  const out: [number, number][] = [[ax, ay]];
+  let x = ax;
+  let y = ay;
+  const stepX = (): void => {
+    const s = Math.sign(bx - x);
+    while (x !== bx) {
+      x += s;
+      out.push([x, y]);
+    }
+  };
+  const stepY = (): void => {
+    const s = Math.sign(by - y);
+    while (y !== by) {
+      y += s;
+      out.push([x, y]);
+    }
+  };
+  if (horizontalFirst) {
+    stepX();
+    stepY();
+  } else {
+    stepY();
+    stepX();
+  }
+  return out;
+}

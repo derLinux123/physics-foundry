@@ -9,6 +9,9 @@ async function select(page: Page, sel: string): Promise<void> {
 interface Comp {
   id: number;
   key: string;
+  x: number;
+  y: number;
+  rot: number;
 }
 interface Res {
   i: number;
@@ -16,57 +19,86 @@ interface Res {
   status: string;
 }
 
-test.describe('M3 – Stromkreis bauen, messen, schalten', () => {
-  test('Netzteil, Schalter und Lampe: offener und geschlossener Kreis, Inspektor, Entfernen', async ({ page }, info) => {
+/** Prüft, dass die Weltzelle sichtbar und nicht von UI überdeckt ist. */
+async function expectCellUncovered(page: Page, x: number, y: number): Promise<void> {
+  const p = await hook<{ x: number; y: number }>(page, 'cellToClient', x, y);
+  const id = await page.evaluate(([cx, cy]) => document.elementFromPoint(cx!, cy!)?.id ?? '', [p.x, p.y]);
+  expect(id).toBe('world');
+}
+
+test.describe('M3.1 – Stromkreis bauen mit Draht-Werkzeug, verschieben, drehen', () => {
+  test('Draht rastet an Anschlüssen ein; Schalter, Drehen, Verschieben, Segment löschen', async ({ page }, info) => {
     const touch = info.project.use.hasTouch === true;
     await openFresh(page);
     await pause(page);
-    // Leitungen (Kupfer, Breite 1) – Lücken für die Bauteile bei x 38–42, 58–62, 78–82
-    await select(page, '.swatch[data-material="copper"]');
-    await select(page, '.tool[data-tool="line"]');
-    await page.locator('#brush-size').fill('1');
-    for (const [a, b] of [
-      [[42, 40], [58, 40]],
-      [[62, 40], [78, 40]],
-      [[82, 40], [100, 40]],
-      [[100, 40], [100, 60]],
-      [[100, 60], [30, 60]],
-      [[30, 60], [30, 40]],
-      [[30, 40], [38, 40]],
-    ] as [[number, number], [number, number]][]) {
-      await dragCells(page, a, b, touch);
-    }
+    // Bauteil wählen schaltet automatisch in die Arbeitsansicht
+    const z0 = await hook<number>(page, 'zoom');
     await select(page, '.swatch[data-component="supply"]');
-    await expect(page.locator('#btn-rotate')).toBeVisible();
-    await tapCell(page, 40, 40, touch);
+    expect(await hook<number>(page, 'zoom')).toBeGreaterThan(z0);
+    await hook(page, 'view', 38, 41, 14);
+    await tapCell(page, 30, 40, touch);
     await select(page, '.swatch[data-component="switch"]');
-    await tapCell(page, 60, 40, touch);
+    await tapCell(page, 38, 40, touch);
     await select(page, '.swatch[data-component="lamp"]');
-    await tapCell(page, 80, 40, touch);
+    await tapCell(page, 46, 40, touch);
+
+    // Leitungen: rechtwinklig, 1 Zelle breit, Enden rasten an den Ports ein
+    await select(page, '.tool[data-tool="wire"]');
+    await dragCells(page, [32, 40], [36, 40], touch);
+    await dragCells(page, [40, 40], [44, 40], touch);
+    await dragCells(page, [48, 40], [28, 44], touch); // erst nach unten (Bauteil im Weg), dann nach links
+    await dragCells(page, [28, 44], [28, 41], touch); // rastet am Port (28, 40) ein
     await flushFrames(page);
+    expect(await hook<string>(page, 'materialAt', 48, 43)).toBe('copper');
+    expect(await hook<string>(page, 'materialAt', 47, 44)).toBe('copper');
+    expect(await hook<string>(page, 'materialAt', 28, 40)).toBe('copper');
+    expect(await hook<string>(page, 'materialAt', 47, 41)).toBe('air'); // genau 1 Zelle breit
     const comps = await hook<Comp[]>(page, 'components');
     expect(comps.map((c) => c.key)).toEqual(['supply', 'switch', 'lamp']);
-    const lamp = comps[2]!.id;
+    const [, sw, lamp] = comps.map((c) => c.id);
     expect((await hook<Res>(page, 'componentResult', lamp)).i).toBe(0);
 
-    // Schalter über den Inspektor schließen (Bauteil-Werkzeug: Tippen auf Bauteil öffnet es)
-    await tapCell(page, 60, 40, touch);
-    await expect(page.locator('.inspector')).toBeVisible();
+    // Schalter antippen (auch mit dem Draht-Werkzeug) öffnet den Inspektor
+    await tapCell(page, 38, 40, touch);
     await expect(page.locator('.inspector')).toContainText('Schalter');
     await page.locator('.inspector [data-act="toggle"]').click();
     await flushFrames(page);
-    const r = await hook<Res>(page, 'componentResult', lamp);
-    expect(r.i).toBeCloseTo(12 / (14.4 + 0.001), 6);
-    expect(r.p).toBeCloseTo(10, 2);
+    const I = 12 / (14.4 + 0.001);
+    expect((await hook<Res>(page, 'componentResult', lamp!)).i).toBeCloseTo(I, 6);
+    // Inspektor überdeckt das Bauteil nicht
+    await expectCellUncovered(page, 38, 40);
+    // Leitungsstrom aus der Knotenregel
+    const f = await hook<{ right: number }>(page, 'wireFlow', 34, 40);
+    expect(f.right).toBeCloseTo(I, 4);
 
-    // Parameter ändern: Lampe 24 W (Inspektor schließen, er kann die Welt auf kleinen Displays überdecken)
-    await page.locator('#inspector-close').click();
-    await tapCell(page, 80, 40, touch);
+    // Lampe drehen: Anschlüsse werden nachgezogen, Kreis bleibt geschlossen
+    await tapCell(page, 46, 40, touch);
     await expect(page.locator('.inspector')).toContainText('Lampe');
-    await page.locator('.inspector input[data-param="ratedPower"]').fill('24');
-    await page.locator('.inspector input[data-param="ratedPower"]').press('Enter');
+    await page.locator('.inspector [data-act="rotate"]').click();
     await flushFrames(page);
-    expect((await hook<Res>(page, 'componentResult', lamp)).p).toBeCloseTo(24, 1);
+    const rotated = (await hook<Comp[]>(page, 'components')).find((c) => c.id === lamp)!;
+    expect(rotated.rot).toBe(1);
+    expect((await hook<Res>(page, 'componentResult', lamp!)).i).toBeCloseTo(I, 6);
+
+    // Schalter mit dem Bauteil-Werkzeug nach oben ziehen
+    await page.locator('#inspector-close').click();
+    await select(page, '.tool[data-tool="place"]');
+    await dragCells(page, [38, 40], [38, 36], touch);
+    await flushFrames(page);
+    const moved = (await hook<Comp[]>(page, 'components')).find((c) => c.id === sw)!;
+    expect([moved.x, moved.y]).toEqual([38, 36]);
+    expect((await hook<Res>(page, 'componentResult', lamp!)).i).toBeCloseTo(I, 6);
+
+    // Segment entfernen unterbricht den Kreis, Rückgängig stellt ihn wieder her
+    await select(page, '.tool[data-tool="wire"]');
+    await select(page, '#btn-wire-erase');
+    await tapCell(page, 34, 40, touch);
+    await flushFrames(page);
+    expect(await hook<string>(page, 'materialAt', 34, 40)).toBe('air');
+    expect((await hook<Res>(page, 'componentResult', lamp!)).i).toBe(0);
+    await page.locator('#btn-undo').click();
+    await flushFrames(page);
+    expect((await hook<Res>(page, 'componentResult', lamp!)).i).toBeCloseTo(I, 6);
 
     // Laufen lassen: Bilanz bleibt geschlossen
     await page.locator('#btn-play').click();
@@ -75,13 +107,12 @@ test.describe('M3 – Stromkreis bauen, messen, schalten', () => {
     expect(Math.abs(await hook<number>(page, 'energyResidualRelative'))).toBeLessThan(1e-9);
     await pause(page);
 
-    // Entfernen über den Inspektor
-    await page.locator('.inspector [data-act="remove"]').click();
+    // Elektrikansicht zeigt Leitungen und Strompunkte (Darstellung, keine Ausnahme)
+    await page.locator('#btn-view').click();
+    await page.locator('#btn-view').click();
+    expect(await hook<string>(page, 'viewMode')).toBe('electric');
     await flushFrames(page);
-    expect((await hook<Comp[]>(page, 'components')).map((c) => c.key)).toEqual(['supply', 'switch']);
-    // Undo stellt die Lampe wieder her
-    await page.locator('#btn-undo').click();
+    await page.locator('#btn-fit').click();
     await flushFrames(page);
-    expect((await hook<Comp[]>(page, 'components')).map((c) => c.key)).toEqual(['supply', 'switch', 'lamp']);
   });
 });

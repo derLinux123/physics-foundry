@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.1] – 2026-12-21 – M3.1 Bauen und Lesbarkeit (zur Abnahme)
+
+### Hinzugefügt
+- Werkzeug „Draht“: rechtwinklige 1-Zellen-Leitungen mit Einrasten an Anschlüssen, Vorschau mit Verbindungsstatus, Segment entfernen.
+- Bauteile verschieben (ziehen) und drehen (Inspektor, Taste R) mit automatisch nachgezogenen Anschlussleitungen.
+- Schaltzeichen-Piktogramme für alle Bauteile in Welt, Palette und Inspektor.
+- Leitungen als Linien mit Abzweigpunkten; Strompunkte in der Elektrikansicht (in Leitungen nur, wo die Verteilung eindeutig ist).
+- Arbeitsansicht: automatischer Zoom beim Bauen, Umschalter Übersicht ↔ Arbeitsansicht.
+
+### Geändert
+- Inspektor auf Telefonen als Blatt unterhalb der Welt statt darüber.
+- Antippen eines Bauteils mit Draht- oder Bauteil-Werkzeug hat einen Fangbereich.
+
 ## [0.3.0] – 2026-12-21 – M3 Elektrik DC (zur Abnahme)
 
 ### Hinzugefügt

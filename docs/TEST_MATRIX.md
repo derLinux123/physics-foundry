@@ -40,7 +40,8 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | E2E | `tests/e2e/interaction.spec.ts` | Malen, Pause hält Ticks an, Einzelschritt = +1 Tick, Radieren, Undo, Materialwechsel, Laufen mit Bilanz 0, neue Welt, Speichern/Laden |
 | Elektrik | `tests/integration/electric.test.ts` | Amperemeter/Voltmeter, Kurzschluss idealer Quelle und parallele Quellen → Warnung ohne Energie, Strombegrenzung, Batterie-Kurzschluss endlich, Sicherung löst aus und wird zurückgesetzt, Batterie leer ohne negative Ladung, Heizelement erwärmt Wasser, Übertemperatur öffnet Kreis, Topologieänderungen, Ports Stoß an Stoß, Malen/Radieren/Undo, Platzieren abgelehnt |
 | Elektrik-Einheiten | `tests/unit/electric.test.ts` | Löser regulär/singulär/schlecht konditioniert, Bauteilkatalog, Leiter-Validierung, Speicherformat v3 (Rundreise, ungültige Bauteile, v2 ohne Bauteile) |
-| E2E Elektrik | `tests/e2e/electric.spec.ts` | Stromkreis per Touch/Maus bauen, Schalter im Inspektor, Parameter ändern, Bilanz nach Laufen, Entfernen und Undo |
+| Leitungen/Bearbeiten | `tests/integration/wires.test.ts` | L-Führung, Segment endet an Abzweigung, Leitungsströme aus Knotenregel (Reihenkreis, Masse als Einspeisung), Masche → unbestimmt (NaN), Verschieben mit Nachziehen (Bilanz, Temperatur, Ladung, Undo), Drehen an Ort, Ziel belegt/außerhalb abgelehnt |
+| E2E Elektrik | `tests/e2e/electric.spec.ts` | Kreis mit Draht-Werkzeug bauen (Einrasten, 1 Zelle breit, Ausweichen um Bauteile), automatische Arbeitsansicht, Schalter per Antippen/Inspektor, Inspektor verdeckt Bauteil nicht, Leitungsstrom, Drehen, Verschieben durch Ziehen, Segment entfernen + Undo, Bilanz nach Laufen, Elektrikansicht |
 | E2E Thermik | `tests/e2e/thermal.spec.ts` | Heizen/Kühlen per Gedrückthalten (Maus und Touch), externe Energie gebucht, Energieabweichung nach Laufen, Temperaturansicht mit Legende, Bilanzblatt, Umgebungsoption |
 
 ## Toleranzen

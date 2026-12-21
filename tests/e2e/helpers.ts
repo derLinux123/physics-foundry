@@ -15,7 +15,10 @@ type HookFn =
   | 'energyExternal'
   | 'viewMode'
   | 'components'
-  | 'componentResult';
+  | 'componentResult'
+  | 'view'
+  | 'wireFlow'
+  | 'inspectedComponent';
 
 export async function hook<T = unknown>(page: Page, fn: HookFn, ...args: unknown[]): Promise<T> {
   return page.evaluate(
