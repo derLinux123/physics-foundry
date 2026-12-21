@@ -1,6 +1,6 @@
-# Materialkatalog (M2)
+# Material- und Bauteilkatalog (M3)
 
-Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Seit M2 sind Dichte, Bewegung, Wärmekapazität c und Wärmeleitfähigkeit λ wirksam; ρₑ (elektrisch) folgt mit M3.
+Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Seit M2 sind Dichte, Bewegung, Wärmekapazität c und Wärmeleitfähigkeit λ wirksam. Elektrisch wirkt seit M3 nur der Tag `conductor` (ideale Leitung); ρₑ ist hinterlegt, wird aber noch nicht genutzt.
 
 | ID | Schlüssel | Name | Phase | Dichte kg/m³ | c J/(kg·K) | λ W/(m·K) | ρₑ Ω·m | Thermik |
 |---|---|---|---|---|---|---|---|---|
@@ -16,12 +16,30 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 | 9 | `stone` | Stein | fest | 2600 | 790 | 2,5 | 1e9 | > 1027 °C → Lava (400 kJ/kg) |
 | 10 | `wood` | Holz | fest | 600 | 1700 | 0,15 | 1e14 | brennbar: Zündung 300 °C, Flamme 927 °C, 16 MJ/kg, 300 Ticks → Asche 35 % / Rauch 65 % |
 | 11 | `glass` | Glas | fest | 2500 | 840 | 1,0 | 1e12 | |
-| 12 | `metal` | Metall | fest | 7850 | 490 | 50 | 1,7e-7 | generischer Stahl, schmilzt noch nicht |
+| 12 | `metal` | Metall | fest | 7850 | 490 | 50 | 1,7e-7 | generischer Stahl, schmilzt noch nicht; **elektrischer Leiter** |
 | 13 | `ice` | Eis | fest | 917 | 2100 | 2,2 | 1e7 | gezeichnet −15 °C; > 0 °C → Wasser (334 kJ/kg) |
+| 14 | `copper` | Kupfer | fest | 8960 | 385 | 400 | 1,7e-8 | **elektrischer Leiter** (Leitung) |
+| 15 | `insulator` | Isolierstoff | fest | 1400 | 1000 | 0,2 | 1e14 | trennt Leitungen |
+| 16 | `housing` | Bauteilgehäuse | fest | 1500 | 900 | 1,0 | 1e14 | nicht in der Palette; Zellen eines Bauteils, nehmen dessen Verlustwärme auf |
 
 Alle anderen Stoffe werden mit 20 °C gezeichnet. Phasenübergänge sind beidseitig gespiegelt hinterlegt (`transitions.above`/`below`); die Registry prüft Übereinstimmung von Temperatur, Ziel und latenter Wärme.
 
-„Isolator“ folgt mit M3 (Elektrik).
+## Bauteile (M3)
+
+Quelle: `src/content/components/index.ts`. Länge 3 Zellen; Port A links, Port B rechts (Drehung 0). Quellen und Voltmeter: B = Pluspol. Parameter im Inspektor änderbar (Bereich in Klammern).
+
+| Schlüssel | Name | Modell | Parameter (Standard) | zerstört ab |
+|---|---|---|---|---|
+| `supply` | Netzteil | ideale Spannungsquelle mit Strombegrenzung (CV/CC) | U 12 V (0–1000), I_max 10 A (0,01–1000) | 127 °C |
+| `battery` | Batterie | U₀ + Rᵢ, Ladung als Energiespeicher | U₀ 12 V, Rᵢ 0,05 Ω, 1 Wh | 147 °C |
+| `resistor` | Widerstand | R | 6 Ω (1 mΩ–1 GΩ) | 327 °C |
+| `lamp` | Lampe | R = Uₙ²/Pₙ, Helligkeit P/Pₙ | 12 V, 10 W | 527 °C |
+| `heater` | Heizelement | R = Uₙ²/Pₙ | 12 V, 100 W | 827 °C |
+| `switch` | Schalter | offen / 1 mΩ | – | 127 °C |
+| `fuse` | Sicherung | 10 mΩ, löst nach 3 Ticks über I_n aus | I_n 5 A | 327 °C |
+| `voltmeter` | Voltmeter | ideal, misst V(B) − V(A) | – | 127 °C |
+| `ammeter` | Amperemeter | 1 mΩ, misst I von A nach B | – | 127 °C |
+| `ground` | Masse | 1×1, Bezug 0 V, verbindet in alle 4 Richtungen | – | 1727 °C |
 
 ## Neues Material hinzufügen
 
@@ -30,3 +48,5 @@ Alle anderen Stoffe werden mit 20 °C gezeichnet. Phasenübergänge sind beidsei
 3. Phasenwechsel immer auf beiden Seiten eintragen. Brennbare Stoffe brauchen `chemicalEnergy` und `combustion` mit Flammentemperatur > Zündtemperatur.
 4. Kontaktregeln (`CONTACT_RULES`) nur für Effekte, die nicht aus Wärme folgen.
 5. Tests ergänzen (positiver Fall + Grenzfall) und diese Tabelle aktualisieren.
+
+Neue Bauteile: Eintrag in `COMPONENTS` mit vorhandenem `model`; ein neues physikalisches Modell braucht eine Stempelung in `src/engine/electric/network.ts` und Tests.

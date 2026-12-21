@@ -1,16 +1,17 @@
 import { getDefaultRegistry, Simulation } from '../core/simulation';
+import { footprint, type ComponentInstance, type Rotation } from '../electric/types';
 import { MAX_WORLD_SIZE, MIN_WORLD_SIZE } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 import { totalEnergy, totalMass } from '../thermal/energy';
 
 export const SAVE_FORMAT = 'physics-foundry-world';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 /** Obergrenze für importierte Dateien (Zeichen). */
 export const MAX_SAVE_CHARS = 64 * 1024 * 1024;
 
-export interface SaveFileV2 {
+export interface SaveFileV3 {
   format: typeof SAVE_FORMAT;
-  version: 2;
+  version: 3;
   savedAt: string;
   width: number;
   height: number;
@@ -34,13 +35,18 @@ export interface SaveFileV2 {
     exhaustLoss: number;
     massInitial: number;
     massExternal: number;
+    energySupply: number;
+    electricHeat: number;
   };
+  /** Elektrische Bauteile (ab v3). Ihre Zellen sind im Raster als "housing" enthalten. */
+  components: ComponentInstance[];
+  nextComponentId: number;
   reactions: { ruleFires: Record<string, number>; phaseChanges: number; ignitions: number; extinguished: number; burnouts: number };
 }
 
 export class SaveError extends Error {}
 
-export function serializeWorld(sim: Simulation): SaveFileV2 {
+export function serializeWorld(sim: Simulation): SaveFileV3 {
   sim.flushCommands();
   const g = sim.grid;
   const l = sim.ledger;
@@ -77,7 +83,11 @@ export function serializeWorld(sim: Simulation): SaveFileV2 {
       exhaustLoss: l.exhaustLoss,
       massInitial: l.massInitial,
       massExternal: l.massExternal,
+      energySupply: l.energySupply,
+      electricHeat: l.electricHeat,
     },
+    components: sim.components.map((c) => ({ ...c, params: { ...c.params } })),
+    nextComponentId: sim.nextComponentId,
     reactions: { ruleFires: Object.fromEntries(r.ruleFires), phaseChanges: r.phaseChanges, ignitions: r.ignitions, extinguished: r.extinguished, burnouts: r.burnouts },
   };
 }
@@ -87,7 +97,7 @@ export function serializeWorldToString(sim: Simulation): string {
 }
 
 /**
- * Liest und validiert einen Spielstand (v1 oder v2). Wirft SaveError bei ungültigen Daten.
+ * Liest und validiert einen Spielstand (v1–v3). v2 hat keine Bauteile. Wirft SaveError bei ungültigen Daten.
  * v1 (M1, ohne Wärmefeld) wird migriert: Zellen erhalten Maltemperatur und Malmasse
  * ihres Materials; die Bilanzen beginnen am geladenen Zustand neu.
  */
@@ -165,6 +175,11 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
   const settings = isObject(data.settings) ? data.settings : {};
   const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true } });
   sim.grid.restore({ material, temperature, latent, mass, flags, aux, variant });
+  if (version >= 3) loadComponents(sim, data);
+  else if (registry.has('housing')) {
+    const h = registry.id('housing');
+    for (let i = 0; i < size; i++) if (material[i] === h) throw new SaveError('Bauteilzellen ohne Bauteildaten.');
+  }
   sim.tick = tick;
   try {
     sim.rng.setState(rngState);
@@ -201,7 +216,12 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
     l.exhaustLoss = num(ledger.exhaustLoss, 'exhaustLoss');
     l.massInitial = num(ledger.massInitial, 'massInitial');
     l.massExternal = num(ledger.massExternal, 'massExternal');
-    l.energyNow = totalEnergy(sim.grid, registry);
+    if (version >= 3) {
+      l.energySupply = num(ledger.energySupply, 'energySupply');
+      l.electricHeat = num(ledger.electricHeat, 'electricHeat');
+    }
+    l.energyStored = sim.storedEnergy();
+    l.energyNow = totalEnergy(sim.grid, registry) + l.energyStored;
     l.massNow = totalMass(sim.grid);
     // Inkonsistente Bilanzen (z. B. manuell bearbeitete Datei) nicht übernehmen.
     if (l.maxImbalance() !== 0 || l.energyResidualRelative() > 1e-6 || Math.abs(l.massResidual()) > 1e-9 * Math.max(1, l.massNow)) sim.resetBalances();
@@ -216,7 +236,64 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
     r.burnouts = int(rx.burnouts ?? 0, 'burnouts', 0, Number.MAX_SAFE_INTEGER);
   }
   sim.reactions.materialDelta.set(sim.ledger.reaction);
+  sim.solveElectric();
   return sim;
+}
+
+function loadComponents(sim: Simulation, data: Record<string, unknown>): void {
+  const g = sim.grid;
+  const cat = sim.catalog;
+  if (!Array.isArray(data.components)) throw new SaveError('Bauteildaten fehlen.');
+  const housing = sim.registry.id('housing');
+  const comps: ComponentInstance[] = [];
+  let maxId = 0;
+  for (const raw of data.components) {
+    if (!isObject(raw) || typeof raw.key !== 'string' || !cat.has(raw.key)) throw new SaveError('Unbekanntes oder ungültiges Bauteil.');
+    const def = cat.def(raw.key);
+    const id = int(raw.id, 'Bauteil-ID', 1, 2147483647);
+    const rot = int(raw.rot, 'Drehung', 0, 3) as Rotation;
+    const x = int(raw.x, 'Bauteil-x', 0, g.width - 1);
+    const y = int(raw.y, 'Bauteil-y', 0, g.height - 1);
+    const params = cat.defaults(raw.key);
+    const rp = isObject(raw.params) ? raw.params : {};
+    for (const p of def.params) {
+      if (rp[p.key] === undefined) continue;
+      const v = num(rp[p.key], p.key);
+      if (v < p.min || v > p.max) throw new SaveError(`Bauteilparameter ${p.key} außerhalb des Bereichs.`);
+      params[p.key] = v;
+    }
+    const charge = num(raw.charge ?? 0, 'Ladung');
+    const cap = def.model === 'battery' ? params.capacityWh! * 3600 : 0;
+    if (charge < 0 || charge > cap * (1 + 1e-12)) throw new SaveError('Ungültige Batterieladung.');
+    const c: ComponentInstance = {
+      id,
+      key: raw.key,
+      x,
+      y,
+      rot,
+      params,
+      closed: raw.closed === true,
+      blown: raw.blown === true,
+      broken: raw.broken === true,
+      charge: Math.min(charge, cap),
+      overTicks: int(raw.overTicks ?? 0, 'overTicks', 0, 1000),
+    };
+    for (const [cx, cy] of footprint(def, c)) {
+      if (!g.inBounds(cx, cy)) throw new SaveError('Bauteil liegt außerhalb der Welt.');
+      const i = g.index(cx, cy);
+      if (g.comp[i] !== 0) throw new SaveError('Bauteile überlappen.');
+      if (g.material[i] !== housing) throw new SaveError('Bauteilzellen passen nicht zum Raster.');
+      g.comp[i] = id;
+    }
+    if (comps.some((o) => o.id === id)) throw new SaveError('Doppelte Bauteil-ID.');
+    maxId = Math.max(maxId, id);
+    comps.push(c);
+  }
+  for (let i = 0; i < g.size; i++) if (g.material[i] === housing && g.comp[i] === 0) throw new SaveError('Bauteilzellen ohne Bauteil.');
+  comps.sort((a, b) => a.id - b.id);
+  sim.components = comps;
+  sim.nextComponentId = Math.max(maxId + 1, int(data.nextComponentId ?? 1, 'nextComponentId', 1, 2147483647));
+  sim.electric.dirty = true;
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

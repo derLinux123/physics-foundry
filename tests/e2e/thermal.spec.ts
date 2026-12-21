@@ -39,11 +39,14 @@ test.describe('M2 – Heizen, Kühlen, Temperaturansicht, Energiebilanz', () => 
 
   test('Temperaturansicht mit Legende und Energiebilanz im Bilanzblatt', async ({ page }) => {
     await openFresh(page);
-    await expect(page.locator('.legend')).toBeHidden();
+    await expect(page.getByLabel('Temperaturskala')).toBeHidden();
     await page.locator('#btn-view').click();
     expect(await hook<string>(page, 'viewMode')).toBe('temperature');
-    await expect(page.locator('.legend')).toBeVisible();
+    await expect(page.getByLabel('Temperaturskala')).toBeVisible();
     await expect(page.locator('#btn-view')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#btn-view').click();
+    expect(await hook<string>(page, 'viewMode')).toBe('electric');
+    await expect(page.locator('.legend-electric')).toBeVisible();
     await page.locator('#btn-view').click();
     expect(await hook<string>(page, 'viewMode')).toBe('material');
 

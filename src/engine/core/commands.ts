@@ -1,3 +1,5 @@
+import type { Rotation } from '../electric/types';
+
 /**
  * Externe Eingriffe in die Welt. Sie werden gesammelt und am Beginn eines Ticks
  * (bzw. im Pausenzustand sofort) in Reihenfolge angewendet. Materialien werden
@@ -16,4 +18,12 @@ export type WorldCommand =
   | { kind: 'fill'; material: string; x: number; y: number }
   /** Ändert die Temperatur aller berührten Zellen um deltaK (Energie m·c·ΔT, über Phasenwechsel hinweg). */
   | { kind: 'heat'; diameter: number; x0: number; y0: number; x1: number; y1: number; deltaK: number }
-  | { kind: 'settings'; ambientExchange: boolean };
+  | { kind: 'settings'; ambientExchange: boolean }
+  /** Bauteil mit Mittelzelle (x, y) platzieren; ersetzt das Material der belegten Zellen. */
+  | { kind: 'place-component'; key: string; x: number; y: number; rot: Rotation }
+  | { kind: 'remove-component'; id: number }
+  | { kind: 'component-param'; id: number; param: string; value: number }
+  /** Schalter umlegen. */
+  | { kind: 'component-toggle'; id: number }
+  /** Ausgelöste Sicherung zurücksetzen. */
+  | { kind: 'component-reset'; id: number };

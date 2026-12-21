@@ -60,6 +60,8 @@ export class MaterialRegistry {
   readonly paintT: Float64Array;
   readonly paintMass: Float64Array;
   readonly oxidizer: Uint8Array;
+  /** 1 = elektrischer Leiter (Tag "conductor"), bildet Netzknoten. */
+  readonly conductor: Uint8Array;
   readonly ignitionT: Float64Array;
   readonly flameT: Float64Array;
   /** Chemische Energie, die je Tick und kg brennenden Stoffs freigesetzt wird (J/kg). */
@@ -95,6 +97,7 @@ export class MaterialRegistry {
     this.paintT = new Float64Array(n);
     this.paintMass = new Float64Array(n);
     this.oxidizer = new Uint8Array(n);
+    this.conductor = new Uint8Array(n);
     this.ignitionT = new Float64Array(n).fill(Infinity);
     this.flameT = new Float64Array(n);
     this.burnRate = new Float64Array(n);
@@ -111,6 +114,7 @@ export class MaterialRegistry {
       this.paintT[m.id] = m.paintTemperatureK ?? MODEL.ambientK;
       this.paintMass[m.id] = (m.paintDensity ?? m.density) * MODEL.cellVolumeM3;
       this.oxidizer[m.id] = m.tags.includes('oxidizer') ? 1 : 0;
+      this.conductor[m.id] = m.tags.includes('conductor') ? 1 : 0;
       const up = m.transitions?.above;
       if (up) {
         this.upT[m.id] = up.temperatureK;
@@ -236,6 +240,10 @@ function validateDefinitions(defs: readonly MaterialDefinition[]): void {
     if (d.motion) {
       if (!(d.motion.mobility >= 0 && d.motion.mobility <= 1)) throw new Error(`Material ${d.key}: mobility must be in [0,1]`);
       if (d.phase === 'solid') throw new Error(`Material ${d.key}: solids must not define motion`);
+    }
+    if (d.tags.includes('conductor') && (d.phase !== 'solid' || d.combustion || d.transitions)) {
+      // Leiter-Topologie ändert sich nur durch Eingriffe (siehe ElectricNetwork).
+      throw new Error(`Material ${d.key}: conductors must be solid without transitions or combustion`);
     }
     if (d.combustion) {
       const c = d.combustion;

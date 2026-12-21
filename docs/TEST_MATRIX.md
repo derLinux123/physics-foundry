@@ -10,15 +10,18 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | T02 | Wasser/Öl im Dichtefeld | M1 | ✅ | `movement.test.ts` (Schichtung aus invertierter Startlage) |
 | T03 | Wärmeaustausch zweier Körper | M2 | ✅ | `tests/integration/thermal.test.ts` (Netto-Fluss warm→kalt, kein Überschwingen, Energie erhalten; Maximumprinzip) |
 | T04 | Eis mit Wärmezufuhr | M2 | ✅ | `thermal.test.ts` (erst sensible, dann latente Wärme; Masse erhalten; Eis in warmem Wasser) |
-| T05–T08 | DC-Schaltungen | M3 | ⏳ | |
+| T05 | 12-V-Quelle an 6 Ω | M3 | ✅ | `tests/integration/electric.test.ts` (2 A, 24 W ideal; Batterie mit Innenwiderstand) |
+| T06 | Zwei 6 Ω in Reihe | M3 | ✅ | `electric.test.ts` (1 A, je 6 W) |
+| T07 | Zwei 6 Ω parallel | M3 | ✅ | `electric.test.ts` (4 A, 48 W) |
+| T08 | Unterbrochener Stromkreis | M3 | ✅ | `electric.test.ts` (offener Schalter: 0 A, Spannung am Schalter; Potentiale nur mit Masse) |
 | T09–T10 | Generator/Motor | M4 | ⏳ | |
 | T11–T12 | Pumpe, Fluidvolumen | M5 | ⏳ | |
 | T13–T14 | Gekoppelte Anlage | M6 | ⏳ | |
 | T15 | Hystereseregelung | M7 | ⏳ | |
-| T16 | Speichern, Laden, weiterrechnen | M1 | ✅ | `tests/integration/determinism.test.ts` (bitgleich zu ununterbrochenem Lauf) |
+| T16 | Speichern, Laden, weiterrechnen | M1 | ✅ | `tests/integration/determinism.test.ts` (bitgleich zu ununterbrochenem Lauf); mit Bauteilen in `electric.test.ts` |
 | T17 | iPhone Hoch-/Querformat | M0 | 🟡 ✅ emuliert, 👤 echtes Gerät offen | `tests/e2e/layout.spec.ts` (402×874, 874×402, 360×640, iPad, Desktop) |
 | T18 | Zwei-Finger-Geste | M0 | 🟡 ✅ emuliert (CDP-Touch), 👤 echtes Gerät offen | `tests/e2e/gesture.spec.ts` |
-| T19 | Geschlossene Bilanz | M1/M2 | ✅ Bestand, Masse und Energie | `tests/conservation/balance.test.ts` (jeden Tick: Bestand exakt 0, Masse und Energie relativ < 1e-9, mit Verbrennung, Phasenwechseln, offenem Rand, Heizen/Kühlen, Undo) |
+| T19 | Geschlossene Bilanz | M1–M3 | ✅ Bestand, Masse und Energie (inkl. Batterien, Netzteile, Joulewärme) | `tests/conservation/balance.test.ts` (jeden Tick: Bestand exakt 0, Masse und Energie relativ < 1e-9, mit Verbrennung, Phasenwechseln, offenem Rand, Heizen/Kühlen, Undo) |
 | T20 | Offline-Start | M0 | 🟡 ✅ Chromium, 👤 iOS-Home-Bildschirm offen | `tests/e2e/offline.spec.ts` |
 
 ## Weitere Tests
@@ -35,6 +38,9 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | Verbrennung | `tests/integration/reactions.test.ts` | Lava in Wasser erstarrt (ohne Sonderregel), Holz zündet über Zündtemperatur und brennt ab, keine Selbstentzündung bei Raumtemperatur, kein Brand ohne Luft, Flammentemperatur begrenzt, Wasser erstickt/kühlt, Lava zündet über Wärmeleitung, brennendes Öl fließt |
 | Determinismus | `tests/integration/determinism.test.ts` | gleicher Seed → bitgleich; anderer Seed → anders |
 | E2E | `tests/e2e/interaction.spec.ts` | Malen, Pause hält Ticks an, Einzelschritt = +1 Tick, Radieren, Undo, Materialwechsel, Laufen mit Bilanz 0, neue Welt, Speichern/Laden |
+| Elektrik | `tests/integration/electric.test.ts` | Amperemeter/Voltmeter, Kurzschluss idealer Quelle und parallele Quellen → Warnung ohne Energie, Strombegrenzung, Batterie-Kurzschluss endlich, Sicherung löst aus und wird zurückgesetzt, Batterie leer ohne negative Ladung, Heizelement erwärmt Wasser, Übertemperatur öffnet Kreis, Topologieänderungen, Ports Stoß an Stoß, Malen/Radieren/Undo, Platzieren abgelehnt |
+| Elektrik-Einheiten | `tests/unit/electric.test.ts` | Löser regulär/singulär/schlecht konditioniert, Bauteilkatalog, Leiter-Validierung, Speicherformat v3 (Rundreise, ungültige Bauteile, v2 ohne Bauteile) |
+| E2E Elektrik | `tests/e2e/electric.spec.ts` | Stromkreis per Touch/Maus bauen, Schalter im Inspektor, Parameter ändern, Bilanz nach Laufen, Entfernen und Undo |
 | E2E Thermik | `tests/e2e/thermal.spec.ts` | Heizen/Kühlen per Gedrückthalten (Maus und Touch), externe Energie gebucht, Energieabweichung nach Laufen, Temperaturansicht mit Legende, Bilanzblatt, Umgebungsoption |
 
 ## Toleranzen
@@ -45,7 +51,7 @@ Zellbilanzen sind exakt (ganzzahlig, Abweichung 0). Energie und Masse sind Gleit
 
 | Welt | leer | halb gefüllt | dicht |
 |---|---|---|---|
-| 192 × 128 | 0,54 ms/Tick (M1: 0,32) | 3,2 ms/Tick (M1: 2,2) | 5,3 ms/Tick (M1: 4,0) |
-| 256 × 192 | 1,15 ms/Tick (M1: 0,72) | 6,2 ms/Tick (M1: 4,3) | 7,4 ms/Tick (M1: 7,8) |
+| 192 × 128 | 0,38 ms/Tick | 2,0 ms/Tick | 3,2 ms/Tick |
+| 256 × 192 | 0,68 ms/Tick | 3,8 ms/Tick | 6,3 ms/Tick |
 
-M2 mit Wärmeleitung, Verbrennung und Massen-/Energiezählung je Tick. Budget bei 30 Ticks/s: 33 ms. Fluidkreislauf und kombiniertes Energienetz folgen mit M5/M6.
+Stand M3 (Messrauschen ±30 %, Container-CPU). Elektrik: 256 × 192 mit 29 Bauteilen in Reihe (29 Knoten) ≈ 1,2 ms/Tick inkl. Wärmeleitung. Budget bei 30 Ticks/s: 33 ms. Fluidkreislauf und kombiniertes Energienetz folgen mit M5/M6.

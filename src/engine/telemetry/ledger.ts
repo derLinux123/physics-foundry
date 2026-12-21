@@ -7,8 +7,8 @@
  * Masse in kg (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse):
  *   M = M₀ + M_extern
  *
- * Energie (Enthalpie des Rasters) in J, bis auf Rundung:
- *   E = E₀ + E_extern + E_Verbrennung + E_Rand
+ * Energie in J (Enthalpie des Rasters + in Batterien gespeicherte Energie), bis auf Rundung:
+ *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Netzteil
  * E_Verbrennung ist der in den Zellen verbliebene Teil der freigesetzten chemischen
  * Energie; der Rest (Abgasverlust) verlässt das Modell und wird nur protokolliert.
  */
@@ -23,6 +23,12 @@ export class MaterialLedger {
   energyExternal = 0;
   energyCombustion = 0;
   energyBoundary = 0;
+  /** Von externen Netzteilen gelieferte elektrische Energie (J). */
+  energySupply = 0;
+  /** Davon bzw. insgesamt in Batterien gespeichert (J, Teil von energyNow). */
+  energyStored = 0;
+  /** Elektrisch in Wärme umgesetzte Energie seit Bilanzbeginn (J, nur Protokoll). */
+  electricHeat = 0;
   energyNow = 0;
   /** Freigesetzte chemische Energie gesamt (J). */
   chemicalReleased = 0;
@@ -56,6 +62,8 @@ export class MaterialLedger {
     this.energyExternal = 0;
     this.energyCombustion = 0;
     this.energyBoundary = 0;
+    this.energySupply = 0;
+    this.electricHeat = 0;
     this.chemicalReleased = 0;
     this.exhaustLoss = 0;
     this.massInitial = mass;
@@ -75,12 +83,12 @@ export class MaterialLedger {
 
   /** Energieabweichung in J (Rundungsfehler; sollte nahe 0 sein). */
   energyResidual(): number {
-    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary);
+    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySupply);
   }
 
   /** Relative Energieabweichung bezogen auf den größten Bilanzterm. */
   energyResidualRelative(): number {
-    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary));
+    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySupply));
     return Math.abs(this.energyResidual()) / scale;
   }
 

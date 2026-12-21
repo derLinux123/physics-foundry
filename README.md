@@ -5,14 +5,15 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 
 > **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
 
-## Stand: M2 – Thermodynamik (zur Abnahme)
+## Stand: M3 – Elektrik DC (zur Abnahme)
 
 | Bereich | Stand |
 |---|---|
 | M0 Fundament | ✅ Vite + TypeScript strict, Tests, PWA (Manifest, Icons, Service Worker), Raster, Touch-/Maus-Eingabe |
 | M1 Materialwelt | ✅ abgenommen: Materialien, Schwerkraft/Dichte, Werkzeuge, Undo/Redo, Speichern/Laden/Export |
-| M2 Thermodynamik | ✅ Wärmeleitung, Phasenwechsel mit latenter Wärme (Eis/Wasser/Dampf, Stein/Lava), thermische Verbrennung, Heizen/Kühlen, Temperaturansicht, Energie- und Massenbilanz |
-| M3–M9 | ⏳ nicht begonnen (Elektrik, Mechanik, Fluidnetz, Kopplung, Automation …) |
+| M2 Thermodynamik | ✅ abgenommen: Wärmeleitung, Phasenwechsel mit latenter Wärme (Eis/Wasser/Dampf, Stein/Lava), thermische Verbrennung, Heizen/Kühlen, Temperaturansicht, Energie- und Massenbilanz |
+| M3 Elektrik DC | ✅ Leitungen, Netzteil, Batterie, Lasten, Schalter, Sicherung, Messgeräte, Masse; Knotenanalyse; Verlustwärme ins Wärmefeld |
+| M4–M9 | ⏳ nicht begonnen (Mechanik, Fluidnetz, Kopplung, Automation …) |
 
 Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
 
@@ -44,16 +45,17 @@ Für die Installation auf dem iPhone muss der Build über **HTTPS** ausgeliefert
 | Start/Pause | ⏯ | Leertaste |
 | Einzelschritt | ⏭ | `.` |
 | Undo/Redo | ↶ ↷ | Strg/⌘+Z, Strg/⌘+Umschalt+Z |
-| Temperaturansicht | 🌡 unten links | `T` |
+| Ansicht Material/Temperatur/Elektrik | Knopf unten links | `T` |
+| Bauteil drehen | „Drehen“ | `R` |
 
-Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Heizen und Kühlen (gedrückt halten, ±300 K/s), Pipette (prüft Zelle und übernimmt Material), Hand.
+Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Bauteil (Palette „Elektrik“; Tippen setzt, Tippen auf ein Bauteil öffnet es), Heizen und Kühlen (gedrückt halten, ±300 K/s), Pipette (prüft Zelle und übernimmt Material), Hand.
 Weltmenü (☰): neue leere Welt (Größe, Seed), Wärmeaustausch der Weltgrenzen, mehrere lokale Spielstände, Autosave, Export/Import als `.pfworld.json`.
 Bilanz (▥): Energie (Start, Werkzeuge, Verbrennung, Weltgrenzen, Abweichung), Masse, Bestand je Material mit Umwandlungen.
 
 ## Tests
 
 ```bash
-npm test               # 64 Unit-/Integrations-/Bilanztests (Vitest)
+npm test               # 94 Unit-/Integrations-/Bilanztests (Vitest)
 npm run build && npm run test:e2e   # Browsertests (Playwright, Chromium) in 5 Viewports
 npm run bench          # Schrittzeiten
 ```

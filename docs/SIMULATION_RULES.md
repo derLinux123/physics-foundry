@@ -1,4 +1,4 @@
-# Simulationsregeln (M2)
+# Simulationsregeln (M3)
 
 Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
@@ -32,7 +32,7 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 
 ## Schrittreihenfolge
 
-1. Befehle (Werkzeuge, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Wärmeleitung inkl. Phasenwechsel · 6. Bestand/Bilanz.
+1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Elektrisches Netz · 6. Wärmeleitung inkl. Phasenwechsel · 7. Bestand/Bilanz.
 
 ## Wärme
 
@@ -59,6 +59,23 @@ Brennbare Stoffe haben Zündtemperatur, Flammentemperatur, Brenndauer (`burnTick
 
 Abschrecken von Lava (Wasser verdampft, Lava erstarrt), Löschen (Wasser entzieht Wärme und erstickt) und Entzünden durch Lava entstehen allein aus diesen Regeln.
 
+## Elektrik (Gleichstrom)
+
+**Topologie** (`ElectricNetwork.rebuild`, nur nach Änderungen an Leitern oder Bauteilen):
+- Zusammenhängende Zellen mit Tag `conductor` (4er-Nachbarschaft, ohne Bauteilzellen) bilden je einen Knoten.
+- Ein zweipoliges Bauteil hat Port A an der ersten und Port B an der letzten Zelle. Ein Port verbindet sich mit der Außenzelle in Achsrichtung: ist sie Leiter, mit dessen Knoten; ist sie ein Port eines anderen Bauteils, der auf diesen Port zeigt, mit diesem Port (Bauteile Stoß an Stoß).
+- Masse (1×1) verbindet sich in alle vier Richtungen. Alle Massepunkte bilden gemeinsam den Bezugsknoten.
+
+**Zweige je Bauteil:** Widerstand, Lampe, Heizelement: Leitwert 1/R. Schalter geschlossen 1 mΩ, offen kein Zweig. Sicherung intakt 10 mΩ, ausgelöst kein Zweig. Amperemeter 1 mΩ. Voltmeter und Masse: kein Zweig. Batterie: Norton-Ersatz (Leitwert 1/Rᵢ und Stromquelle U₀/Rᵢ); Verlust wird als I²·Rᵢ berechnet. Netzteil: ideale Spannungsquelle (eigene Stromunbekannte) oder im Konstantstrombetrieb Stromquelle ±I_max. Zerstörte Bauteile: kein Zweig.
+
+**Lösung** (jeden Tick und sofort nach Eingriffen): Netzinseln = über Zweige verbundene Knoten. Je Insel Modifizierte Knotenanalyse mit Bezug Masse (falls in der Insel) sonst einem beliebigen Knoten; Gauß-Elimination mit Pivotsuche und Probe. Singulär → alle Bauteile der Insel „Warnung“, keine Werte, keine Energieflüsse. Danach Betriebsart-Iteration (max. 8): Netzteil über I_max → Konstantstrom; im Konstantstrom über U_soll → Konstantspannung; Batterie, deren Entnahme in diesem Tick ihre Ladung überstiege → für diesen Tick leer (U₀ = 0).
+
+**Buchung je Tick:** Verlustleistung · Δt geht gleichmäßig verteilt als Energie in die Gehäusezellen (`addEnergy`). Batterie: Ladung −= U₀·I·Δt (Laden erhöht sie bis zur Kapazität, Überschuss → Wärme). Netzteil: abgegebene Energie U·I·Δt wird als extern gebucht. Sicherung: 3 Ticks in Folge |I| > I_n → ausgelöst. Vor dem Lösen: Gehäusezelle über der Grenztemperatur → Bauteil dauerhaft zerstört (offen).
+
+**Vorzeichen:** U = V(B) − V(A); I = Strom durch das Bauteil von A nach B; P = aufgenommene Leistung (negativ = Abgabe).
+
+**Eingriffe:** Platzieren ersetzt das Material der drei Zellen (extern gebucht) und ist auf freien, nicht von Bauteilen belegten Zellen innerhalb der Welt möglich. Pinsel, Linie, Füllen übermalen Bauteile nicht; der Radierer entfernt ein berührtes Bauteil vollständig. Eine geladene Batterie bringt ihre Ladung als externe Energie mit bzw. nimmt sie beim Entfernen mit.
+
 ## Kontaktregeln
 
 Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik unverändert aus M1: jedes ungeordnete Nachbarpaar einmal je Tick, erste passende Regel nach Priorität, Umwandlung enthalpieerhaltend.
@@ -69,6 +86,6 @@ Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik u
 
 - Bestand je Material: `Bestand = Start + Werkzeuge + Umwandlung` (exakt, ganzzahlig).
 - Masse: `M = M₀ + M_Werkzeuge` (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse).
-- Energie: `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen` (Gleitkomma, relative Abweichung typ. < 1e-12).
+- Energie (Raster + Batteriespeicher): `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen + E_Netzteile` (Gleitkomma, relative Abweichung typ. < 1e-12).
 
 Das Bilanzblatt zeigt alle Terme und die Abweichungen; Tests prüfen sie jeden Tick.

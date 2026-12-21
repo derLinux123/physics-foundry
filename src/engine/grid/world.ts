@@ -32,6 +32,8 @@ export class WorldGrid {
   readonly flags: Uint8Array;
   /** Zusatzwert: verbleibende Brenndauer in Ticks (0 = noch nicht angebrannt). */
   readonly aux: Uint16Array;
+  /** ID des elektrischen Bauteils, das die Zelle belegt (0 = keins). Bauteilzellen sind ortsfest. */
+  readonly comp: Int32Array;
   /** Kosmetische Farbvariation, wandert mit der Materie mit. */
   readonly variant: Uint8Array;
   /** Bewegungsmarke (Tick+1) gegen Mehrfachbewegung; abgeleitet, nicht gespeichert. */
@@ -54,6 +56,7 @@ export class WorldGrid {
     this.flags = new Uint8Array(this.size);
     this.aux = new Uint16Array(this.size);
     this.variant = new Uint8Array(this.size);
+    this.comp = new Int32Array(this.size);
     this.moveStamp = new Uint32Array(this.size);
     this.reactStamp = new Uint32Array(this.size);
   }
@@ -96,6 +99,10 @@ export class WorldGrid {
     tt = ms[i]!;
     ms[i] = ms[j]!;
     ms[j] = tt;
+    const cp = this.comp;
+    tmp = cp[i]!;
+    cp[i] = cp[j]!;
+    cp[j] = tmp;
   }
 
   /** Kopie der gespeicherten (nicht abgeleiteten) Zustandsfelder. */
@@ -108,6 +115,7 @@ export class WorldGrid {
       flags: this.flags.slice(),
       aux: this.aux.slice(),
       variant: this.variant.slice(),
+      comp: this.comp.slice(),
     };
   }
 
@@ -120,6 +128,8 @@ export class WorldGrid {
     this.flags.set(s.flags);
     this.aux.set(s.aux);
     this.variant.set(s.variant);
+    if (s.comp) this.comp.set(s.comp);
+    else this.comp.fill(0);
     this.moveStamp.fill(0);
     this.reactStamp.fill(0);
   }
@@ -133,4 +143,6 @@ export interface GridSnapshot {
   flags: Uint8Array;
   aux: Uint16Array;
   variant: Uint8Array;
+  /** Fehlt bei Zuständen ohne Bauteile (z. B. Speicherstände vor v3). */
+  comp?: Int32Array;
 }

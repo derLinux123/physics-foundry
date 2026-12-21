@@ -16,7 +16,7 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | L8 | **Rauch bleibt dauerhaft.** Dampf kondensiert jetzt unter 100 °C. | Rauch sammelt sich an der Decke. | offene Ränder/Abzug später |
 | L9 | **Auftrieb unabhängig von der Temperatur.** Gase steigen nach fester Materialdichte (Rauch 0,9, Dampf 0,6 kg/m³); heiße Luft steigt nicht. | Keine Konvektion als Wärmetransport; Wärme über Flammen breitet sich nur durch Leitung aus. | Temperaturabhängige Dichte/Konvektion nach Profiling |
 | L10 | **Feste Körper sind starr und ortsfest**, inkl. Eis (schwimmt nicht). | – | Mechanik-Erweiterungen (M8) |
-| L11 | Elektrische Stoffwerte hinterlegt, aber ungenutzt. | – | M3 |
+| L11 | ~~Elektrische Stoffwerte ungenutzt~~ | – | ✅ M3 (siehe E-Tabelle; nur Leiter-Tag wirkt) |
 | L12 | Zellbasierter Scan kann leichte Musterartefakte erzeugen. | rein visuell | – |
 
 ## M2 – Thermodynamik
@@ -35,6 +35,22 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | T10 | **Temperaturgrenzen 5 K … 5000 K** für Werkzeuge (Heizen/Kühlen kappt dort, gebucht wird nur die tatsächlich zugeführte Energie). | Keine Plasma-/Tieftemperaturphysik. |
 | T11 | **Glühfarbe und Temperaturansicht** sind Darstellung (Farbskala), keine Strahlungsberechnung. | – |
 | T12 | Undo stellt auch das Wärmefeld wieder her; die Differenz wird als externer Eingriff gebucht. | – |
+
+## M3 – Elektrik (Gleichstrom)
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| E1 | **Leitungen sind ideal.** Zusammenhängende Kupfer-/Metallzellen bilden einen Knoten ohne Widerstand; der spezifische Widerstand im Katalog wird nicht verwendet. | Kein Spannungsabfall und keine Erwärmung in Leitungen; ein Kurzschluss über Draht belastet nur Quellen und Bauteile. |
+| E2 | **Nur Materialien mit Tag `conductor` leiten** (Kupfer, Metall). Wasser, Erde, Lava usw. sind elektrisch isolierend. | Kein Strom durch Wasser, kein Stromschlag. |
+| E3 | **Bauteile sind feste 3×1-Körper** (Masse 1×1) mit Ports an den Enden, die nur in Achsrichtung verbinden. Bauteile bewegen sich nicht, schmelzen nicht und werden von Werkzeugen nicht übermalt; der Radierer entfernt sie ganz. | Kein Fallen oder Mitreißen von Bauteilen. |
+| E4 | **Konstante Kennlinien:** Lampe und Heizelement sind konstante Widerstände R = Uₙ²/Pₙ (kein Kaltwiderstand der Glühwendel). Licht wird vollständig im Lampengehäuse zu Wärme. | Lampenhelligkeit ist P/Pₙ, keine Strahlung. |
+| E5 | **Batterie:** konstante Leerlaufspannung bis leer, fester Innenwiderstand, keine Selbstentladung, keine Temperaturabhängigkeit. Laden über Vollladung hinaus wird im Gehäuse zu Wärme. Eine Restladung kleiner als die Entnahme eines Ticks bleibt ungenutzt. | Spannung bricht am Ende abrupt ein. |
+| E6 | **Netzteil ideal** (kein Innenwiderstand) mit Konstantstrom-Betrieb oberhalb der Strombegrenzung. Kurzgeschlossene oder parallel geschaltete ideale Quellen ergeben ein singuläres Gleichungssystem → Warnstatus, keine Werte, keine Energie. | Parallele Netzteile gleicher Spannung sind nicht erlaubt; Batterien (mit Innenwiderstand) schon. |
+| E7 | **Modellwiderstände:** geschlossener Schalter 1 mΩ, intakte Sicherung 10 mΩ, Amperemeter 1 mΩ; Voltmeter ideal (unendlicher Innenwiderstand). | Minimale Abweichung von idealisierten Lehrbuchwerten (z. B. 12 V / 6,001 Ω). |
+| E8 | **Sicherung** löst nach 3 Ticks (0,1 s) über Auslösestrom aus (keine I²t-Kennlinie). | – |
+| E9 | **Übertemperatur** (Gehäuse über Grenzwert, z. B. Netzteil 127 °C, Widerstand 327 °C) zerstört ein Bauteil dauerhaft (offen). Sehr große Leistungen können eine Gehäusezelle in einem Tick weit über 5000 K erhitzen, bevor das Bauteil öffnet. | Energie bleibt korrekt gebucht; Temperaturen sind dann unrealistisch. |
+| E10 | **Alle Massepunkte sind verbunden** (gemeinsamer Bezug). Potentiale werden nur in Netzinseln mit Masse angezeigt; Spannungen an Bauteilen gelten immer. | – |
+| E11 | **Quasistatisch:** Das Netz wird jeden Tick als Gleichstromnetz gelöst; keine Kapazitäten, Induktivitäten, Ein-/Ausschaltvorgänge, kein Wechselstrom. | Schaltvorgänge wirken sofort. |
 
 ## Bedienung / Plattform
 

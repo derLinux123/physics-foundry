@@ -1,4 +1,4 @@
-export type ToolId = 'hand' | 'brush' | 'eraser' | 'line' | 'rect' | 'circle' | 'fill' | 'pipette' | 'heat' | 'cool';
+export type ToolId = 'hand' | 'brush' | 'eraser' | 'line' | 'rect' | 'circle' | 'fill' | 'place' | 'pipette' | 'heat' | 'cool';
 
 export interface ToolInfo {
   id: ToolId;
@@ -13,11 +13,12 @@ export interface ToolInfo {
 
 export const TOOLS: readonly ToolInfo[] = [
   { id: 'brush', label: 'Pinsel', icon: 'brush', sized: true, fillable: false, hint: 'Material frei zeichnen' },
-  { id: 'eraser', label: 'Radierer', icon: 'eraser', sized: true, fillable: false, hint: 'Zellen durch Luft ersetzen' },
+  { id: 'eraser', label: 'Radierer', icon: 'eraser', sized: true, fillable: false, hint: 'Zellen durch Luft ersetzen; entfernt berührte Bauteile ganz' },
   { id: 'line', label: 'Linie', icon: 'line', sized: true, fillable: false, hint: 'Ziehen für eine gerade Linie' },
   { id: 'rect', label: 'Rechteck', icon: 'rect', sized: true, fillable: true, hint: 'Ziehen für ein Rechteck' },
   { id: 'circle', label: 'Kreis', icon: 'circle', sized: true, fillable: true, hint: 'Vom Mittelpunkt aus ziehen' },
   { id: 'fill', label: 'Füllen', icon: 'fill', sized: false, fillable: false, hint: 'Zusammenhängende Fläche gleichen Materials füllen' },
+  { id: 'place', label: 'Bauteil', icon: 'chip', sized: false, fillable: false, hint: 'Tippen setzt das Bauteil (Ports grün = verbunden); auf ein Bauteil tippen öffnet es' },
   { id: 'heat', label: 'Heizen', icon: 'flame', sized: true, fillable: false, hint: 'Gedrückt halten: erwärmt um 300 K/s (externe Energie)' },
   { id: 'cool', label: 'Kühlen', icon: 'snow', sized: true, fillable: false, hint: 'Gedrückt halten: kühlt um 300 K/s (externe Energie)' },
   { id: 'pipette', label: 'Pipette', icon: 'pipette', sized: false, fillable: false, hint: 'Zelle prüfen und Material übernehmen' },

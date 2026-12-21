@@ -1,5 +1,9 @@
 import { MATERIALS } from '../../content/materials';
 import { CONTACT_RULES } from '../../content/materials/reactions';
+import { FUSE_TRIP_TICKS } from '../../content/components';
+import { ComponentCatalog, getDefaultCatalog } from '../electric/catalog';
+import { ElectricNetwork } from '../electric/network';
+import { cloneComponent, footprint, type ComponentInstance, type Rotation } from '../electric/types';
 import { stepMovement } from '../grid/movement';
 import { forCircle, forFloodRegion, forRect, forStroke } from '../grid/shapes';
 import { WorldGrid, type GridSnapshot } from '../grid/world';
@@ -24,7 +28,15 @@ export interface SimulationOptions {
   height: number;
   seed: number;
   registry?: MaterialRegistry;
+  catalog?: ComponentCatalog;
   settings?: Partial<WorldSettings>;
+}
+
+/** Vollständiger, wiederherstellbarer Zustand für Undo/Redo. */
+export interface WorldSnapshot {
+  grid: GridSnapshot;
+  components: ComponentInstance[];
+  nextComponentId: number;
 }
 
 let defaultRegistry: MaterialRegistry | null = null;
@@ -39,15 +51,23 @@ export function getDefaultRegistry(): MaterialRegistry {
  *  2. Rasterbewegung (Schwerkraft, Dichte, Begrenzungen)
  *  3. lokale Kontaktreaktionen (datengetrieben)
  *  4. Verbrennung (Zündung, Wärmefreisetzung, Abbrand)
- *  5. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
- *  6. Telemetrie: Bestand, Masse, Energie
+ *  5. Elektrisches Netz: Lösung (MNA), Joulesche Wärme ins Raster, Batterien, Sicherungen
+ *  6. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
+ *  7. Telemetrie: Bestand, Masse, Energie
  */
 export class Simulation {
   readonly registry: MaterialRegistry;
   readonly grid: WorldGrid;
   readonly rng: Rng;
   readonly ledger: MaterialLedger;
-  readonly history = new History();
+  readonly history = new History<WorldSnapshot>();
+  readonly catalog: ComponentCatalog;
+  /** Bauteile, aufsteigend nach ID (deterministische Reihenfolge). */
+  components: ComponentInstance[] = [];
+  nextComponentId = 1;
+  readonly electric: ElectricNetwork;
+  /** Hinweise aus Eingriffen (z. B. „Platz belegt“), von der UI abzuholen. */
+  readonly notices: string[] = [];
   /** Kumulierte Umwandlungsstatistik seit Weltbeginn. */
   readonly reactions: ConversionTally;
   readonly settings: WorldSettings;
@@ -59,7 +79,9 @@ export class Simulation {
 
   constructor(opts: SimulationOptions) {
     this.registry = opts.registry ?? getDefaultRegistry();
+    this.catalog = opts.catalog ?? getDefaultCatalog();
     this.grid = new WorldGrid(opts.width, opts.height);
+    this.electric = new ElectricNetwork(this.grid.size);
     this.grid.mass.fill(this.registry.paintMass[this.registry.airId]!);
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
     this.seed = opts.seed >>> 0;
@@ -78,7 +100,24 @@ export class Simulation {
 
   /** Setzt alle Bilanzen auf den aktuellen Zustand als Ausgangspunkt. */
   resetBalances(): void {
-    this.ledger.resetBaseline(this.grid.material, totalEnergy(this.grid, this.registry), totalMass(this.grid));
+    this.ledger.resetBaseline(this.grid.material, this.systemEnergy(), totalMass(this.grid));
+    this.ledger.energyStored = this.storedEnergy();
+  }
+
+  /** In Batterien gespeicherte Energie (J). */
+  storedEnergy(): number {
+    let e = 0;
+    for (const c of this.components) e += c.charge;
+    return e;
+  }
+
+  /** Gesamtenergie des Systems: Enthalpie des Rasters + Batteriespeicher (J). */
+  systemEnergy(): number {
+    return totalEnergy(this.grid, this.registry) + this.storedEnergy();
+  }
+
+  component(id: number): ComponentInstance | undefined {
+    return this.components.find((c) => c.id === id);
   }
 
   enqueue(cmd: WorldCommand): void {
@@ -95,6 +134,8 @@ export class Simulation {
     const cmds = this.pending;
     this.pending = [];
     for (const c of cmds) this.apply(c);
+    // Messwerte sofort aktualisieren (ohne Zeitfortschritt, ohne Buchung).
+    this.solveElectric();
     this.updateTelemetry();
   }
 
@@ -106,6 +147,7 @@ export class Simulation {
     stepMovement(g, reg, this.rng, this.tick);
     stepContactReactions(g, reg, this.rng, this.tick, this.reactions);
     const comb = stepCombustion(g, reg, this.rng, this.reactions);
+    this.stepElectric();
     const cond = stepConduction(g, reg, this.conductance, this.scratch, this.settings.ambientExchange, this.reactions);
     const l = this.ledger;
     l.chemicalReleased += comb.released;
@@ -124,7 +166,8 @@ export class Simulation {
 
   private updateTelemetry(): void {
     this.ledger.recount(this.grid.material);
-    this.ledger.energyNow = totalEnergy(this.grid, this.registry);
+    this.ledger.energyStored = this.storedEnergy();
+    this.ledger.energyNow = totalEnergy(this.grid, this.registry) + this.ledger.energyStored;
     this.ledger.massNow = totalMass(this.grid);
   }
 
@@ -134,7 +177,7 @@ export class Simulation {
     const g = this.grid;
     switch (c.kind) {
       case 'checkpoint':
-        this.history.push(g.snapshot());
+        this.history.push(this.snapshot());
         return;
       case 'revert': {
         const s = this.history.popForRevert();
@@ -142,16 +185,17 @@ export class Simulation {
         return;
       }
       case 'undo': {
-        const s = this.history.undo(g.snapshot());
+        const s = this.history.undo(this.snapshot());
         if (s) this.restoreTracked(s);
         return;
       }
       case 'redo': {
-        const s = this.history.redo(g.snapshot());
+        const s = this.history.redo(this.snapshot());
         if (s) this.restoreTracked(s);
         return;
       }
       case 'clear': {
+        for (const comp of [...this.components]) this.removeComponent(comp.id);
         const air = this.registry.airId;
         for (let i = 0; i < g.size; i++) this.paintIndex(i, air, true);
         return;
@@ -189,7 +233,167 @@ export class Simulation {
       case 'settings':
         this.settings.ambientExchange = c.ambientExchange;
         return;
+      case 'place-component':
+        this.placeComponent(c.key, c.x, c.y, c.rot);
+        return;
+      case 'remove-component':
+        this.removeComponent(c.id);
+        return;
+      case 'component-param': {
+        const comp = this.component(c.id);
+        if (!comp) return;
+        const v = this.catalog.clampParam(comp.key, c.param, c.value);
+        if (v === null) return;
+        comp.params[c.param] = v;
+        if (this.catalog.def(comp.key).model === 'battery') {
+          const cap = comp.params.capacityWh! * 3600;
+          if (comp.charge > cap) {
+            // Kapazität verkleinert: überzählige Ladung verlässt das System (externer Eingriff).
+            this.ledger.energyExternal -= comp.charge - cap;
+            comp.charge = cap;
+          }
+        }
+        return;
+      }
+      case 'component-toggle': {
+        const comp = this.component(c.id);
+        if (comp && this.catalog.def(comp.key).model === 'switch') comp.closed = !comp.closed;
+        return;
+      }
+      case 'component-reset': {
+        const comp = this.component(c.id);
+        if (comp && this.catalog.def(comp.key).model === 'fuse') {
+          comp.blown = false;
+          comp.overTicks = 0;
+        }
+        return;
+      }
     }
+  }
+
+  snapshot(): WorldSnapshot {
+    return { grid: this.grid.snapshot(), components: this.components.map(cloneComponent), nextComponentId: this.nextComponentId };
+  }
+
+  // --- Elektrik ------------------------------------------------------------
+
+  private placeComponent(key: string, x: number, y: number, rot: Rotation): void {
+    const g = this.grid;
+    if (!this.catalog.has(key) || !Number.isInteger(x) || !Number.isInteger(y) || ![0, 1, 2, 3].includes(rot)) return;
+    const def = this.catalog.def(key);
+    const cells = footprint(def, { x, y, rot });
+    for (const [cx, cy] of cells) {
+      if (!g.inBounds(cx, cy)) {
+        this.notices.push('Bauteil passt nicht in die Welt.');
+        return;
+      }
+      if (g.comp[g.index(cx, cy)] !== 0) {
+        this.notices.push('Platz ist bereits von einem Bauteil belegt.');
+        return;
+      }
+    }
+    const params = this.catalog.defaults(key);
+    const comp: ComponentInstance = {
+      id: this.nextComponentId++,
+      key,
+      x,
+      y,
+      rot,
+      params,
+      closed: false,
+      blown: false,
+      broken: false,
+      charge: def.model === 'battery' ? params.capacityWh! * 3600 : 0,
+      overTicks: 0,
+    };
+    const housing = this.registry.id('housing');
+    for (const [cx, cy] of cells) {
+      const i = g.index(cx, cy);
+      this.paintIndex(i, housing, true);
+      g.comp[i] = comp.id;
+    }
+    // Geladene Batterie bringt gespeicherte Energie mit (externer Eingriff).
+    this.ledger.energyExternal += comp.charge;
+    this.components.push(comp);
+    this.electric.dirty = true;
+  }
+
+  private removeComponent(id: number): void {
+    const k = this.components.findIndex((c) => c.id === id);
+    if (k < 0) return;
+    const comp = this.components[k]!;
+    const g = this.grid;
+    this.components.splice(k, 1);
+    for (const [cx, cy] of footprint(this.catalog.def(comp.key), comp)) {
+      if (!g.inBounds(cx, cy)) continue;
+      const i = g.index(cx, cy);
+      if (g.comp[i] !== id) continue;
+      g.comp[i] = 0;
+      this.paintIndex(i, this.registry.airId, true);
+    }
+    this.ledger.energyExternal -= comp.charge;
+    this.electric.results.delete(id);
+    this.electric.dirty = true;
+  }
+
+  /** Löst das Netz (Topologie bei Bedarf neu), ohne Zeitfortschritt und ohne Buchung. */
+  solveElectric(): void {
+    if (this.electric.dirty) this.electric.rebuild(this.grid, this.registry, this.components, this.catalog);
+    this.electric.solve(this.components, this.catalog, MODEL.dtS);
+  }
+
+  /** Schritt 5: Netz lösen und Energieflüsse eines Ticks buchen. */
+  private stepElectric(): void {
+    const g = this.grid;
+    const dt = MODEL.dtS;
+    if (this.components.length === 0) {
+      this.electric.results.clear();
+      this.electric.totals = { supplyW: 0, batteryW: 0, lossW: 0 };
+      if (this.electric.dirty) this.electric.rebuild(g, this.registry, this.components, this.catalog);
+      return;
+    }
+    // Übertemperatur zerstört Bauteile (dauerhaft offen).
+    for (const c of this.components) {
+      if (c.broken) continue;
+      const def = this.catalog.def(c.key);
+      for (const [x, y] of footprint(def, c)) {
+        if (g.temperature[g.index(x, y)]! > def.maxTemperatureK) {
+          c.broken = true;
+          break;
+        }
+      }
+    }
+    this.solveElectric();
+    const l = this.ledger;
+    for (const c of this.components) {
+      const r = this.electric.results.get(c.id);
+      if (!r || r.status === 'invalid') continue;
+      const def = this.catalog.def(c.key);
+      let heatJ = r.heat * dt;
+      if (def.model === 'battery') {
+        const voc = r.status === 'empty' ? 0 : c.params.voltage!;
+        c.charge -= voc * r.i * dt;
+        const cap = c.params.capacityWh! * 3600;
+        if (c.charge > cap) {
+          // Überladung wird im Gehäuse zu Wärme.
+          heatJ += c.charge - cap;
+          c.charge = cap;
+        }
+      }
+      if (heatJ !== 0) {
+        const cells = footprint(def, c);
+        const share = heatJ / cells.length;
+        for (const [x, y] of cells) addEnergy(g, this.registry, g.index(x, y), share, this.reactions);
+        l.electricHeat += heatJ;
+      }
+      if (def.model === 'fuse' && !c.blown) {
+        if (Math.abs(r.i) > c.params.ratedCurrent!) {
+          c.overTicks++;
+          if (c.overTicks >= FUSE_TRIP_TICKS) c.blown = true;
+        } else c.overTicks = 0;
+      }
+    }
+    l.energySupply += this.electric.totals.supplyW * dt;
   }
 
   private paint(x: number, y: number, m: number): void {
@@ -203,8 +407,15 @@ export class Simulation {
   private paintIndex(i: number, m: number, force: boolean): void {
     const g = this.grid;
     const reg = this.registry;
+    const id = g.comp[i]!;
+    if (id !== 0) {
+      // Bauteilzellen werden nicht übermalt; der Radierer entfernt das ganze Bauteil.
+      if (m === reg.airId) this.removeComponent(id);
+      return;
+    }
     const old = g.material[i]!;
     if (old === m && !force) return;
+    if (reg.conductor[old] === 1 || reg.conductor[m] === 1) this.electric.dirty = true;
     const l = this.ledger;
     const e0 = cellEnergy(g, reg, i);
     const m0 = g.mass[i]!;
@@ -254,17 +465,20 @@ export class Simulation {
   }
 
   /** Stellt einen Schnappschuss her und verbucht die Änderung als externen Eingriff. */
-  private restoreTracked(s: GridSnapshot): void {
+  private restoreTracked(s: WorldSnapshot): void {
     const g = this.grid;
     const l = this.ledger;
     l.recount(g.material);
     const before = l.counts.slice();
-    const e0 = totalEnergy(g, this.registry);
+    const e0 = this.systemEnergy();
     const m0 = totalMass(g);
-    g.restore(s);
+    g.restore(s.grid);
+    this.components = s.components.map(cloneComponent);
+    this.nextComponentId = s.nextComponentId;
+    this.electric.dirty = true;
     l.recount(g.material);
     for (let m = 0; m < before.length; m++) l.external[m]! += l.counts[m]! - before[m]!;
-    l.energyExternal += totalEnergy(g, this.registry) - e0;
+    l.energyExternal += this.systemEnergy() - e0;
     l.massExternal += totalMass(g) - m0;
   }
 }

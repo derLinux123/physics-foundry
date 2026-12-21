@@ -32,3 +32,49 @@ export function count(sim: Simulation, key: string): number {
 export function at(sim: Simulation, x: number, y: number): string {
   return sim.registry.get(sim.grid.material[sim.grid.index(x, y)]!).key;
 }
+
+// --- Elektrik -------------------------------------------------------------
+
+/** Kupferleitung als Polylinie (Breite 1). */
+export function wire(sim: Simulation, ...pts: [number, number][]): void {
+  for (let k = 1; k < pts.length; k++) {
+    const [x0, y0] = pts[k - 1]!;
+    const [x1, y1] = pts[k]!;
+    sim.enqueue({ kind: 'stroke', material: 'copper', diameter: 1, x0, y0, x1, y1 });
+  }
+  sim.flushCommands();
+}
+
+/** Platziert ein Bauteil und gibt seine ID zurück. */
+export function place(sim: Simulation, key: string, x: number, y: number, rot: 0 | 1 | 2 | 3 = 0, params: Record<string, number> = {}): number {
+  const before = sim.nextComponentId;
+  sim.enqueue({ kind: 'place-component', key, x, y, rot });
+  sim.flushCommands();
+  if (sim.nextComponentId === before) throw new Error(`Bauteil ${key} konnte nicht platziert werden`);
+  for (const [param, value] of Object.entries(params)) sim.enqueue({ kind: 'component-param', id: before, param, value });
+  sim.flushCommands();
+  return before;
+}
+
+export function result(sim: Simulation, id: number) {
+  const r = sim.electric.results.get(id);
+  if (!r) throw new Error(`Kein Ergebnis für Bauteil ${id}`);
+  return r;
+}
+
+/**
+ * Reihenstromkreis: Quelle bei (6,10) (Pluspol rechts), Lasten entlang y = 10 ab x = 14
+ * im Abstand 8, Rückleitung über y = 20. Gibt [Quelle, ...Lasten] zurück.
+ */
+export function seriesCircuit(sim: Simulation, source: string, loads: { key: string; params?: Record<string, number> }[], sourceParams: Record<string, number> = {}): number[] {
+  const ids = [place(sim, source, 6, 10, 0, sourceParams)];
+  let prevOut = 8;
+  loads.forEach((l, k) => {
+    const cx = 14 + 8 * k;
+    wire(sim, [prevOut, 10], [cx - 2, 10]);
+    ids.push(place(sim, l.key, cx, 10, 0, l.params ?? {}));
+    prevOut = cx + 2;
+  });
+  wire(sim, [prevOut, 10], [prevOut, 20], [2, 20], [2, 10], [4, 10]);
+  return ids;
+}

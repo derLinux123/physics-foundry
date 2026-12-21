@@ -240,7 +240,9 @@ input:focus-visible {
   position: absolute;
   top: 8px;
   left: 8px;
-  max-width: min(280px, calc(100% - 16px));
+  max-width: min(300px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   background: rgba(23, 27, 33, 0.94);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -817,4 +819,56 @@ td.bad {
   .toast {
     transition: none;
   }
+}
+
+/* --- Elektrik --- */
+.swatch i.sym {
+  display: inline-grid;
+  place-items: center;
+  color: #fff;
+  font: 700 10px/1 system-ui, sans-serif;
+  font-style: normal;
+}
+
+.inspector dd.warn {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.inspector .params {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.inspector .param {
+  display: grid;
+  grid-template-columns: 1fr 96px 24px;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspector .param span {
+  color: var(--muted);
+}
+
+.inspector .param input {
+  width: 100%;
+  min-height: 36px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspector .param em {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.inspector .insp-actions {
+  margin: 4px 0 8px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.legend-electric .legend-labels span:nth-child(2) {
+  transform: translateX(-50%);
 }

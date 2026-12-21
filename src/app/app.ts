@@ -1,11 +1,13 @@
 import { Simulation, getDefaultRegistry } from '../engine/core/simulation';
+import { footprint, type ComponentInstance, type ComponentStatus, type Rotation } from '../engine/electric/types';
 import { MODEL, kelvinToCelsius } from '../engine/core/units';
+import { getDefaultCatalog } from '../engine/electric/catalog';
 import { FLAG_BURNING } from '../engine/grid/world';
 import type { Material } from '../engine/materials/types';
 import { SaveError, deserializeWorld, serializeWorldToString } from '../engine/serialization/save';
 import { Camera } from '../input/camera';
 import { PointerController, type CellPoint } from '../input/pointer';
-import { Renderer, TEMPERATURE_STOPS, type Preview, type ViewMode } from '../render/renderer';
+import { POTENTIAL_STOPS, Renderer, TEMPERATURE_STOPS, type Preview, type ViewMode } from '../render/renderer';
 import { icon } from '../ui/icons';
 import { TOOLS, isToolId, toolInfo, type ToolId } from '../ui/tools';
 import { FixedStepLoop, SPEEDS } from './loop';
@@ -29,6 +31,24 @@ const CATEGORY_LABELS: Record<string, string> = {
   liquid: 'Flüssigkeiten',
   gas: 'Gase',
   solid: 'Feststoffe',
+  electric: 'Elektrik',
+};
+
+const VIEW_LABELS: Record<ViewMode, string> = {
+  material: 'Ansicht: Material',
+  temperature: 'Ansicht: Temperatur',
+  electric: 'Ansicht: Elektrik (Potential gegen Masse)',
+};
+
+const STATUS_LABELS: Record<ComponentStatus, string> = {
+  ok: 'in Betrieb',
+  open: 'offen',
+  blown: 'ausgelöst',
+  broken: 'durch Übertemperatur zerstört',
+  invalid: 'Warnung: Kurzschluss idealer Quellen oder widersprüchliche Quellen – keine Werte',
+  'current-limit': 'Strombegrenzung aktiv',
+  empty: 'leer',
+  'no-reference': 'kein gemeinsamer Stromkreis – kein Messwert',
 };
 
 const PHASE_LABELS: Record<string, string> = {
@@ -46,11 +66,14 @@ interface Settings {
   speedIndex: number;
   paletteOpen: boolean;
   viewMode: ViewMode;
+  /** Gewähltes Bauteil für das Bauteil-Werkzeug. */
+  component: string;
+  rot: Rotation;
   /** Voreinstellung für neue Welten: Wärmeaustausch über die Weltgrenzen. */
   ambientExchange: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', ambientExchange: false };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -76,6 +99,8 @@ export class App {
   private preview: Preview = { kind: 'none' };
   private hoverCell: CellPoint | null = null;
   private inspected: CellPoint | null = null;
+  /** Aufgebautes Inspektor-Gerüst (Bauteil-ID), damit Eingabefelder beim Aktualisieren erhalten bleiben. */
+  private inspectorKey = '';
   private lastToolCell: CellPoint | null = null;
   private anchor: CellPoint | null = null;
   private strokeStartedAt = 0;
@@ -115,6 +140,7 @@ export class App {
     this.buildPalette();
     this.bindTopbar();
     this.bindMenus();
+    this.bindInspector();
     this.observeSize();
     new PointerController(this.canvas, this.camera, {
       start: (c) => this.toolStart(c),
@@ -168,8 +194,10 @@ export class App {
     if (preview.kind === 'none' && this.hoverCell && toolInfo(this.settings.tool).sized && ['brush', 'eraser', 'heat', 'cool'].includes(this.settings.tool)) {
       preview = { kind: 'brush', x: this.hoverCell.x, y: this.hoverCell.y, diameter: this.settings.size };
     }
+    if (preview.kind === 'none' && this.hoverCell && this.settings.tool === 'place') preview = this.componentPreview(this.hoverCell);
     if (preview.kind === 'none' && this.inspected) preview = { kind: 'marker', x: this.inspected.x, y: this.inspected.y };
-    this.renderer.render(this.sim.grid, this.camera, this.sim.tick, preview);
+    this.renderer.render(this.sim, this.camera, preview);
+    while (this.sim.notices.length > 0) this.toast(this.sim.notices.shift()!, true);
     const now = performance.now();
     if (now - this.lastUiUpdate > 250) {
       this.lastUiUpdate = now;
@@ -224,6 +252,12 @@ export class App {
       case 'pipette':
         this.inspect(c);
         break;
+      case 'place':
+        if (this.componentAt(c)) {
+          this.anchor = null;
+          this.inspect(c);
+        } else this.preview = this.componentPreview(c);
+        break;
       default:
         break;
     }
@@ -249,6 +283,9 @@ export class App {
         break;
       case 'pipette':
         this.inspect(c);
+        break;
+      case 'place':
+        if (this.anchor) this.preview = this.componentPreview(c);
         break;
       default:
         break;
@@ -279,6 +316,16 @@ export class App {
             this.sim.enqueue({ kind: 'fill', material: s.material, x: c.x, y: c.y });
           }
           break;
+        case 'place': {
+          const p = this.componentPreview(c);
+          if (p.kind === 'component' && p.valid) {
+            this.sim.enqueue({ kind: 'checkpoint' });
+            this.sim.enqueue({ kind: 'place-component', key: p.key, x: p.x, y: p.y, rot: p.rot });
+          } else if (p.kind === 'component') {
+            this.toast('Hier ist kein Platz für das Bauteil.', true);
+          }
+          break;
+        }
         case 'pipette': {
           this.inspect(c);
           const g = this.sim.grid;
@@ -324,6 +371,21 @@ export class App {
     if (dt <= 0) return;
     this.sim.enqueue({ kind: 'heat', diameter: this.settings.size, x0: h.from.x, y0: h.from.y, x1: h.to.x, y1: h.to.y, deltaK: h.sign * HEAT_RATE_K_PER_S * dt });
     h.from = h.to;
+  }
+
+  private componentAt(c: CellPoint): ComponentInstance | undefined {
+    const g = this.sim.grid;
+    if (!g.inBounds(c.x, c.y)) return undefined;
+    const id = g.comp[g.index(c.x, c.y)]!;
+    return id !== 0 ? this.sim.component(id) : undefined;
+  }
+
+  private componentPreview(c: CellPoint): Preview {
+    const s = this.settings;
+    const def = this.sim.catalog.def(s.component);
+    const g = this.sim.grid;
+    const valid = footprint(def, { x: c.x, y: c.y, rot: s.rot }).every(([x, y]) => g.inBounds(x, y) && g.comp[g.index(x, y)] === 0);
+    return { kind: 'component', key: s.component, x: c.x, y: c.y, rot: s.rot, valid };
   }
 
   private toolHover(c: CellPoint | null): void {
@@ -373,15 +435,26 @@ export class App {
       for (const m of list) {
         html += `<button class="swatch" data-material="${m.key}" title="${esc(m.name)}: ${esc(m.description)}"><i style="background:rgb(${m.color.join(',')})"></i><span>${esc(m.name)}</span></button>`;
       }
+      if (cat === 'electric') {
+        for (const d of this.sim.catalog.list) {
+          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym" style="background:rgb(${d.color.join(',')})">${esc(d.symbol)}</i><span>${esc(d.name)}</span></button>`;
+        }
+      }
       html += '</div></div>';
     }
     pal.innerHTML = html;
     pal.addEventListener('click', (e) => {
+      const cbtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-component]');
+      if (cbtn?.dataset.component) {
+        this.settings.component = cbtn.dataset.component;
+        this.selectTool('place');
+        return;
+      }
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-material]');
       if (!btn?.dataset.material) return;
       this.selectMaterial(btn.dataset.material);
       const t = this.settings.tool;
-      if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool') this.selectTool(this.lastPaintTool);
+      if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool' || t === 'place') this.selectTool(this.lastPaintTool);
     });
   }
 
@@ -397,10 +470,8 @@ export class App {
     $(this.root, '#btn-redo').addEventListener('click', () => this.sim.enqueue({ kind: 'redo' }));
     $(this.root, '#btn-fit').addEventListener('click', () => this.camera.fit());
     $(this.root, '#btn-balance').addEventListener('click', () => this.toggleSheet('#sheet-balance'));
-    $(this.root, '#btn-view').addEventListener('click', () => {
-      this.settings.viewMode = this.settings.viewMode === 'material' ? 'temperature' : 'material';
-      this.applySettingsToUi();
-    });
+    $(this.root, '#btn-view').addEventListener('click', () => this.cycleView());
+    $(this.root, '#btn-rotate').addEventListener('click', () => this.rotate());
     $(this.root, '#btn-menu').addEventListener('click', () => this.openMenu());
     $(this.root, '#btn-palette').addEventListener('click', () => {
       this.settings.paletteOpen = !this.settings.paletteOpen;
@@ -460,8 +531,9 @@ export class App {
       } else if (e.key === '.') {
         this.singleStep();
       } else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey) {
-        this.settings.viewMode = this.settings.viewMode === 'material' ? 'temperature' : 'material';
-        this.applySettingsToUi();
+        this.cycleView();
+      } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && this.settings.tool === 'place') {
+        this.rotate();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         this.sim.enqueue({ kind: e.shiftKey ? 'redo' : 'undo' });
@@ -487,9 +559,21 @@ export class App {
   }
 
   private selectTool(id: ToolId): void {
-    if (id !== 'pipette' && id !== 'hand') this.lastPaintTool = id === 'eraser' || id === 'heat' || id === 'cool' ? this.lastPaintTool : id;
+    if (id !== 'pipette' && id !== 'hand') this.lastPaintTool = id === 'eraser' || id === 'heat' || id === 'cool' || id === 'place' ? this.lastPaintTool : id;
     this.settings.tool = id;
     this.preview = { kind: 'none' };
+    this.applySettingsToUi();
+  }
+
+  private cycleView(): void {
+    const order: ViewMode[] = ['material', 'temperature', 'electric'];
+    this.settings.viewMode = order[(order.indexOf(this.settings.viewMode) + 1) % order.length]!;
+    this.applySettingsToUi();
+    this.toast(VIEW_LABELS[this.settings.viewMode]);
+  }
+
+  private rotate(): void {
+    this.settings.rot = ((this.settings.rot + 1) % 4) as Rotation;
     this.applySettingsToUi();
   }
 
@@ -661,7 +745,9 @@ export class App {
   private applySettingsToUi(): void {
     const s = this.settings;
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-tool]')) b.classList.toggle('active', b.dataset.tool === s.tool);
-    for (const b of this.root.querySelectorAll<HTMLElement>('[data-material]')) b.classList.toggle('active', b.dataset.material === s.material);
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-material]')) b.classList.toggle('active', s.tool !== 'place' && b.dataset.material === s.material);
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-component]')) b.classList.toggle('active', s.tool === 'place' && b.dataset.component === s.component);
+    $(this.root, '#btn-rotate').hidden = s.tool !== 'place';
     const info = toolInfo(s.tool);
     $<HTMLInputElement>(this.root, '#brush-size').value = String(s.size);
     $(this.root, '#brush-size-value').textContent = String(s.size);
@@ -672,7 +758,12 @@ export class App {
     filled.classList.toggle('active', s.filled);
     filled.setAttribute('aria-pressed', String(s.filled));
     const m = this.registry.get(this.registry.id(s.material));
-    $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${m.color.join(',')})"></i>${esc(s.tool === 'eraser' ? 'Luft' : m.name)}`;
+    if (s.tool === 'place') {
+      const d = this.sim.catalog.def(s.component);
+      $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${d.color.join(',')})"></i>${esc(d.name)}`;
+    } else {
+      $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${m.color.join(',')})"></i>${esc(s.tool === 'eraser' ? 'Luft' : m.name)}`;
+    }
     $(this.root, '#btn-speed').textContent = `${formatSpeed(SPEEDS[s.speedIndex] ?? 1)}×`;
     this.root.classList.toggle('palette-closed', !s.paletteOpen);
     $(this.root, '#btn-palette').setAttribute('aria-pressed', String(s.paletteOpen));
@@ -680,9 +771,13 @@ export class App {
     this.renderer.viewMode = s.viewMode;
     const view = $(this.root, '#btn-view');
     const temp = s.viewMode === 'temperature';
-    view.setAttribute('aria-pressed', String(temp));
-    view.classList.toggle('active', temp);
+    const elec = s.viewMode === 'electric';
+    view.setAttribute('aria-pressed', String(temp || elec));
+    view.dataset.view = s.viewMode;
+    view.classList.toggle('active', temp || elec);
+    view.innerHTML = icon(elec ? 'bolt' : 'thermo');
     $(this.root, '.legend').hidden = !temp;
+    $(this.root, '.legend-electric').hidden = !elec;
     this.dirty = true;
     saveSettings(s);
   }
@@ -701,6 +796,13 @@ export class App {
     const tps = playing ? `${this.loop.tps.toFixed(0)} T/s` : 'Pause';
     $(this.root, '#stats').textContent = `${tps} · ${this.loop.fps.toFixed(0)} FPS${this.loop.overloaded ? ' · überlastet' : ''}`;
     $(this.root, '#stats').title = `Tick ${this.sim.tick} · Modellzeit ${this.sim.timeS.toFixed(1)} s`;
+    if (this.settings.viewMode === 'electric') {
+      const leg = $(this.root, '.legend-electric');
+      const v = this.renderer.lastVmax;
+      $(leg, '[data-v="min"]').textContent = this.renderer.lastHasReference ? `−${si(v)}` : '';
+      $(leg, '[data-v="max"]').textContent = this.renderer.lastHasReference ? `+${si(v)}` : '';
+      $(leg, '[data-v="unit"]').textContent = this.renderer.lastHasReference ? 'Potential gegen Masse in V' : 'Ohne Masse kein Bezug: Leiter gelb';
+    }
     if (this.inspected) this.renderInspector();
     if (!$(this.root, '#sheet-balance').hasAttribute('hidden')) this.renderBalance();
   }
@@ -710,8 +812,16 @@ export class App {
     const c = this.inspected;
     if (!c) {
       box.hidden = true;
+      this.inspectorKey = '';
       return;
     }
+    const comp = this.componentAt(c);
+    if (comp) {
+      box.hidden = false;
+      this.renderComponentInspector(comp);
+      return;
+    }
+    this.inspectorKey = '';
     const g = this.sim.grid;
     const i = g.index(c.x, c.y);
     const m = this.registry.get(g.material[i]!);
@@ -730,6 +840,98 @@ export class App {
         ${m.combustion ? `<dt>Zustand</dt><dd>${burning ? `brennt · noch ${g.aux[i]} Ticks` : `brennbar ab ${formatNumber(round1(kelvinToCelsius(m.combustion.ignitionTemperatureK)))} °C mit Sauerstoff`}</dd>` : ''}
       </dl>
       <p>${esc(m.description)}</p>`;
+  }
+
+  private renderComponentInspector(comp: ComponentInstance): void {
+    const def = this.sim.catalog.def(comp.key);
+    const body = $(this.root, '.inspector-body');
+    const key = `c${comp.id}`;
+    if (this.inspectorKey !== key) {
+      this.inspectorKey = key;
+      const params = def.params
+        .map((p) => `<label class="param"><span>${esc(p.label)}</span><input type="number" inputmode="decimal" step="any" min="${p.min}" max="${p.max}" data-param="${p.key}"><em>${esc(p.unit)}</em></label>`)
+        .join('');
+      body.innerHTML = `
+        <div class="insp-title" data-comp="${comp.id}"><i style="background:rgb(${def.color.join(',')})"></i><strong>${esc(def.name)}</strong></div>
+        <dl class="insp-values"></dl>
+        ${params ? `<div class="params">${params}</div>` : ''}
+        <div class="row insp-actions">
+          ${def.model === 'switch' ? '<button data-act="toggle" class="primary"></button>' : ''}
+          ${def.model === 'fuse' ? '<button data-act="reset">Zurücksetzen</button>' : ''}
+          <button data-act="remove" class="danger">Entfernen</button>
+        </div>
+        <p>${esc(def.description)}</p>`;
+    }
+    for (const inp of body.querySelectorAll<HTMLInputElement>('input[data-param]')) {
+      if (document.activeElement !== inp) inp.value = String(comp.params[inp.dataset.param!] ?? '');
+    }
+    const toggle = body.querySelector<HTMLButtonElement>('[data-act="toggle"]');
+    if (toggle) toggle.textContent = comp.closed ? 'Ausschalten' : 'Einschalten';
+    const reset = body.querySelector<HTMLButtonElement>('[data-act="reset"]');
+    if (reset) reset.disabled = !comp.blown;
+    const r = this.sim.electric.results.get(comp.id);
+    const g = this.sim.grid;
+    let tmax = 0;
+    for (const [x, y] of footprint(def, comp)) tmax = Math.max(tmax, g.temperature[g.index(x, y)]!);
+    const rows: string[] = [];
+    const status = comp.broken ? 'broken' : (r?.status ?? 'ok');
+    rows.push(`<dt>Status</dt><dd class="${status === 'invalid' || status === 'broken' ? 'warn' : ''}">${esc(STATUS_LABELS[status])}</dd>`);
+    const conn = r?.connected ?? [];
+    if (def.length === 3) rows.push(`<dt>Anschlüsse</dt><dd>links ${conn[0] ? 'verbunden' : 'offen'} · rechts ${conn[1] ? 'verbunden' : 'offen'}</dd>`);
+    else rows.push(`<dt>Anschluss</dt><dd>${conn[0] ? 'verbunden' : 'offen'}</dd>`);
+    if (r && status !== 'invalid' && def.model !== 'ground') {
+      if (def.model === 'voltmeter') rows.push(`<dt>Messwert</dt><dd><strong>${r.reading === null ? '—' : `${si(r.reading)} V`}</strong></dd>`);
+      else if (def.model === 'ammeter') rows.push(`<dt>Messwert</dt><dd><strong>${si(r.i)} A</strong> (links → rechts)</dd>`);
+      if (def.model !== 'voltmeter') {
+        const src = def.model === 'source' || def.model === 'battery';
+        rows.push(`<dt>Spannung</dt><dd>${si(src ? r.u : Math.abs(r.u))} V</dd>`);
+        rows.push(`<dt>Strom</dt><dd>${si(src ? r.i : Math.abs(r.i))} A</dd>`);
+        rows.push(src ? `<dt>Abgabe</dt><dd>${si(-r.p)} W</dd>` : `<dt>Leistung</dt><dd>${si(r.p)} W</dd>`);
+        rows.push(`<dt>Wärme</dt><dd>${si(r.heat)} W</dd>`);
+      }
+      if (def.model === 'lamp') rows.push(`<dt>Helligkeit</dt><dd>${Math.round(Math.max(0, r.p / comp.params.ratedPower!) * 100)} % von Pₙ</dd>`);
+      if (def.model === 'lamp' || def.model === 'heater') rows.push(`<dt>Widerstand</dt><dd>${si((comp.params.ratedVoltage! ** 2) / comp.params.ratedPower!)} Ω</dd>`);
+    }
+    if (def.model === 'battery') {
+      const cap = comp.params.capacityWh! * 3600;
+      rows.push(`<dt>Ladung</dt><dd>${(comp.charge / 3600).toLocaleString('de-DE', { maximumFractionDigits: 4 })} Wh (${Math.round((comp.charge / cap) * 100)} %)</dd>`);
+    }
+    if (def.model === 'fuse') rows.push(`<dt>Zustand</dt><dd>${comp.blown ? 'ausgelöst (offen)' : 'intakt'}</dd>`);
+    rows.push(`<dt>Gehäuse</dt><dd>max. ${formatNumber(round1(kelvinToCelsius(tmax)))} °C (zerstört ab ${formatNumber(round1(kelvinToCelsius(def.maxTemperatureK)))} °C)</dd>`);
+    $(body, '.insp-values').innerHTML = rows.join('');
+  }
+
+  private bindInspector(): void {
+    const body = $(this.root, '.inspector-body');
+    const compId = (): number | null => {
+      const id = body.querySelector<HTMLElement>('[data-comp]')?.dataset.comp;
+      return id ? Number(id) : null;
+    };
+    body.addEventListener('change', (e) => {
+      const inp = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-param]');
+      const id = compId();
+      if (!inp || id === null) return;
+      const v = Number.parseFloat(inp.value.replace(',', '.'));
+      if (!Number.isFinite(v)) return;
+      this.sim.enqueue({ kind: 'checkpoint' });
+      this.sim.enqueue({ kind: 'component-param', id, param: inp.dataset.param!, value: v });
+      inp.blur();
+    });
+    body.addEventListener('click', (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+      const id = compId();
+      if (!act || id === null) return;
+      this.sim.enqueue({ kind: 'checkpoint' });
+      if (act === 'toggle') this.sim.enqueue({ kind: 'component-toggle', id });
+      else if (act === 'reset') this.sim.enqueue({ kind: 'component-reset', id });
+      else if (act === 'remove') {
+        this.sim.enqueue({ kind: 'remove-component', id });
+        this.inspected = null;
+      }
+      this.sim.flushCommands();
+      this.dirty = true;
+      this.renderInspector();
+    });
   }
 
   private renderBalance(): void {
@@ -757,9 +959,18 @@ export class App {
         <tr><td>Werkzeuge (Malen, Heizen, Kühlen)</td><td>${kJ(l.energyExternal, true)}</td></tr>
         <tr><td>Verbrennung, in Zellen verblieben</td><td>${kJ(l.energyCombustion, true)}</td></tr>
         <tr><td>Weltgrenzen (${this.sim.settings.ambientExchange ? 'offen, 20 °C' : 'adiabat'})</td><td>${kJ(l.energyBoundary, true)}</td></tr>
+        <tr><td>Netzteile (extern)</td><td>${kJ(l.energySupply, true)}</td></tr>
         <tr><td>Abweichung</td><td class="${eOk ? 'ok' : 'bad'}">${eRes.toExponential(2)} J (${eRel.toExponential(1)})</td></tr>
       </tbody></table>
-      <p class="meta">Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen.</p>
+      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Netzteile.</p>
+      <h4>Elektrik</h4>
+      <table class="kv"><tbody>
+        <tr><td>Netzteile geben ab</td><td>${si(this.sim.electric.totals.supplyW)} W</td></tr>
+        <tr><td>Batterien geben ab (chemisch)</td><td>${si(this.sim.electric.totals.batteryW)} W</td></tr>
+        <tr><td>Verlustwärme in Bauteilen</td><td>${si(this.sim.electric.totals.lossW)} W</td></tr>
+        <tr><td>Elektrische Wärme gesamt</td><td>${kJ(l.electricHeat)}</td></tr>
+        <tr><td>Bauteile · Netzknoten</td><td>${this.sim.components.length} · ${this.sim.electric.nodeCount}</td></tr>
+      </tbody></table>
       <h4>Masse</h4>
       <table class="kv"><tbody>
         <tr><td>Aktuell</td><td>${grams(l.massNow)}</td></tr>
@@ -771,7 +982,7 @@ export class App {
       <table><thead><tr><th>Material</th><th>Bestand</th><th>Werkzeuge</th><th>Umwandlung</th><th>Abw.</th></tr></thead><tbody>${rows}</tbody></table>
       <p class="meta">Phasenwechsel: ${t.phaseChanges} · Entzündungen: ${t.ignitions} · Erloschen: ${t.extinguished} · Ausgebrannt: ${t.burnouts}</p>
       ${fires ? `<h4>Kontaktregeln</h4><ul class="fires">${fires}</ul>` : ''}
-      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), keine Konvektion als Wärmetransport, keine Strahlung, kein Druck. Siehe Dokumentation.</p>`;
+      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), keine Konvektion als Wärmetransport, keine Strahlung, kein Druck; Leitungen ohne Widerstand. Siehe Dokumentation.</p>`;
   }
 
   private toast(msg: string, error = false): void {
@@ -803,6 +1014,11 @@ export class App {
       energyResidualRelative: () => this.sim.ledger.energyResidualRelative(),
       energyExternal: () => this.sim.ledger.energyExternal,
       viewMode: () => this.renderer.viewMode,
+      components: () => this.sim.components.map((c) => ({ id: c.id, key: c.key, x: c.x, y: c.y, rot: c.rot, closed: c.closed })),
+      componentResult: (id: number) => {
+        const r = this.sim.electric.results.get(id);
+        return r ? { u: r.u, i: r.i, p: r.p, status: r.status, reading: r.reading } : null;
+      },
     };
     (window as unknown as { __physicsFoundry: typeof hook }).__physicsFoundry = hook;
   }
@@ -814,6 +1030,15 @@ function formatSpeed(v: number): string {
 
 function formatNumber(v: number): string {
   return v.toLocaleString('de-DE', { maximumFractionDigits: 3 });
+}
+
+/** Zahl mit 3 signifikanten Stellen (de-DE). */
+function si(v: number): string {
+  if (!Number.isFinite(v)) return '—';
+  const a = Math.abs(v);
+  if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(2).replace('.', ',');
+  const d = a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3;
+  return v.toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: d });
 }
 
 function round1(v: number): number {
@@ -861,12 +1086,18 @@ function loadSettings(): Settings {
       filled: p.filled === true,
       speedIndex: typeof p.speedIndex === 'number' && p.speedIndex >= 0 && p.speedIndex < SPEEDS.length ? p.speedIndex : DEFAULT_SETTINGS.speedIndex,
       paletteOpen: p.paletteOpen !== false,
-      viewMode: p.viewMode === 'temperature' ? 'temperature' : 'material',
+      viewMode: p.viewMode === 'temperature' || p.viewMode === 'electric' ? p.viewMode : 'material',
+      component: typeof p.component === 'string' && getDefaultCatalogSafe().has(p.component) ? p.component : DEFAULT_SETTINGS.component,
+      rot: p.rot === 1 || p.rot === 2 || p.rot === 3 ? p.rot : 0,
       ambientExchange: p.ambientExchange === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+function getDefaultCatalogSafe(): { has(k: string): boolean } {
+  return getDefaultCatalog();
 }
 
 function saveSettings(s: Settings): void {
@@ -910,8 +1141,9 @@ function layoutHtml(): string {
   <main class="stage">
     <canvas id="world" aria-label="Simulationswelt"></canvas>
     <div id="stats" class="stats" aria-live="off"></div>
-    <button id="btn-view" class="icon-btn" title="Ansicht: Material / Temperatur (T)" aria-label="Temperaturansicht" aria-pressed="false">${icon('thermo')}</button>
+    <button id="btn-view" class="icon-btn" title="Ansicht wechseln: Material / Temperatur / Elektrik (T)" aria-label="Ansicht wechseln" aria-pressed="false">${icon('thermo')}</button>
     <div class="legend" hidden aria-label="Temperaturskala">${legendHtml()}</div>
+    <div class="legend legend-electric" hidden aria-label="Potentialskala"><div class="legend-bar" style="background:linear-gradient(90deg, ${POTENTIAL_STOPS.map(([, c]) => `rgb(${c.join(',')})`).join(', ')})"></div><div class="legend-labels"><span style="left:0%" data-v="min"></span><span style="left:50%">0</span><span style="left:100%" data-v="max"></span></div><div class="legend-unit" data-v="unit"></div></div>
     <aside class="inspector" hidden>
       <button id="inspector-close" class="icon-btn small" aria-label="Inspektor schließen">${icon('close')}</button>
       <div class="inspector-body"></div>
@@ -923,6 +1155,7 @@ function layoutHtml(): string {
     <div class="options">
       <label class="size-control"><span>Größe</span><input id="brush-size" type="range" min="1" max="32" step="1" aria-label="Pinselgröße"><output id="brush-size-value"></output></label>
       <button id="btn-filled" class="chip" aria-pressed="false" title="Form gefüllt zeichnen">${icon('filled')}<span>Gefüllt</span></button>
+      <button id="btn-rotate" class="chip" hidden title="Bauteil drehen (R)">${icon('rotate')}<span>Drehen</span></button>
       <span class="hint"></span>
       <button id="btn-palette" class="chip" aria-pressed="true" title="Materialpalette ein-/ausklappen"><span id="current-material"></span>${icon('palette')}</button>
     </div>
@@ -946,7 +1179,7 @@ function layoutHtml(): string {
       <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
       <p class="meta">Aus: wärmedicht (adiabat), Energie bleibt im Raster. Gilt für diese Welt und als Voreinstellung für neue Welten. Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht.</p>
       <h4>Modellstand</h4>
-      <p class="meta">M2 Thermodynamik: Enthalpie je Zelle, Wärmeleitung, Schmelzen/Erstarren/Sieden/Kondensieren mit latenter Wärme, Verbrennung über Zündtemperatur und Sauerstoffkontakt. Noch nicht simuliert: Druck, Konvektion als Wärmetransport, Strahlung, Elektrik, Mechanik, Fluidnetze, Logik.</p>
+      <p class="meta">M3 Elektrik (Gleichstrom): Leitungen aus Kupfer/Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung. Noch nicht simuliert: Mechanik, Motoren/Generatoren, Fluidnetze, Druck, Konvektion, Strahlung, Wechselstrom, Logik.</p>
     </div>
   </section>
 

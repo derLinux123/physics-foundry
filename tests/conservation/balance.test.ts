@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { box, makeSim, tank } from '../fixtures/scenes';
+import { box, makeSim, place, seriesCircuit, tank, wire } from '../fixtures/scenes';
 
 describe('T19 – geschlossene Bilanz', () => {
   it('reine Bewegung erhält Bestand, Masse und Energie', () => {
@@ -49,5 +49,32 @@ describe('T19 – geschlossene Bilanz', () => {
     expect(sim.ledger.reaction.reduce((a, b) => a + b, 0)).toBe(0);
     expect(sim.ledger.external.reduce((a, b) => a + b, 0)).toBe(0);
     expect(sim.reactions.burnouts).toBeGreaterThan(0);
+  });
+
+  it('mit Elektrik: Netzteil, Batterie, Lasten, Schalten, Radieren und Undo – Bilanz geschlossen', () => {
+    const sim = makeSim(96, 48, 5);
+    const ids = seriesCircuit(sim, 'battery', [{ key: 'heater', params: { ratedPower: 50 } }, { key: 'switch' }, { key: 'lamp' }], { capacityWh: 0.05 });
+    const sup = place(sim, 'supply', 60, 30);
+    const r = place(sim, 'resistor', 70, 30, 0, { resistance: 2 });
+    wire(sim, [62, 30], [68, 30]);
+    wire(sim, [72, 30], [72, 36], [56, 36], [56, 30], [58, 30]);
+    box(sim, 'water', 30, 30, 50, 40);
+    for (let t = 0; t < 900; t++) {
+      if (t === 10) sim.enqueue({ kind: 'component-toggle', id: ids[2]! });
+      if (t === 200) {
+        sim.enqueue({ kind: 'checkpoint' });
+        sim.enqueue({ kind: 'stroke', material: 'air', diameter: 1, x0: 70, y0: 30, x1: 70, y1: 30 });
+      }
+      if (t === 300) sim.enqueue({ kind: 'undo' });
+      if (t === 400) sim.enqueue({ kind: 'component-param', id: sup, param: 'voltage', value: 24 });
+      if (t === 500) sim.enqueue({ kind: 'component-param', id: ids[0]!, param: 'capacityWh', value: 0.01 });
+      sim.step();
+      expect(sim.ledger.maxImbalance()).toBe(0);
+      expect(Math.abs(sim.ledger.massResidual())).toBeLessThan(1e-12);
+      expect(sim.ledger.energyResidualRelative()).toBeLessThan(1e-9);
+    }
+    expect(sim.ledger.energySupply).toBeGreaterThan(0);
+    expect(sim.ledger.electricHeat).toBeGreaterThan(0);
+    expect(sim.component(r)).toBeDefined();
   });
 });

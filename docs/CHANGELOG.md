@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0] – 2026-12-21 – M3 Elektrik DC (zur Abnahme)
+
+### Hinzugefügt
+- Leitermaterial Kupfer, Isolierstoff; Metall leitet jetzt Strom.
+- Bauteile: Netzteil (mit Strombegrenzung), Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Voltmeter, Amperemeter, Masse – datengetrieben, drehbar, mit Port-Markierungen.
+- Gleichstromnetz: Knotenbildung aus dem Raster, Modifizierte Knotenanalyse je Netzinsel, Warnstatus bei Kurzschluss idealer Quellen.
+- Joulesche Wärme fließt ins Wärmefeld; Übertemperatur zerstört Bauteile; Batterieladung und Netzteilenergie in der Energiebilanz.
+- Werkzeug „Bauteil“, Bauteil-Inspektor (Messwerte, Parameter, Ein/Aus, Rücksetzen, Entfernen), Elektrikansicht mit Potentiallegende.
+- Speicherformat v3 mit Bauteilen.
+
+### Geändert
+- Ansichtsknopf schaltet Material → Temperatur → Elektrik.
+- Undo/Redo umfasst Bauteile.
+
+
 ## [0.2.0] – 2026-12-21 – M2 Thermodynamik (zur Abnahme)
 
 ### Hinzugefügt

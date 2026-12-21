@@ -6,8 +6,8 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 |---|---|---|
 | M0 – Fundament | ✅ abgenommen | Zeichnen und Pausieren auf mobilem Viewport |
 | M1 – Materialwelt | ✅ abgenommen | Freies Zeichnen, Bewegung, reproduzierbare Interaktion |
-| M2 – Thermodynamik | ✅ umgesetzt, wartet auf Abnahme | Wärmefluss, reversible Phasenwechsel |
-| M3 – Elektrik DC | ⏳ offen | prüfbare Serien-/Parallelschaltungen |
+| M2 – Thermodynamik | ✅ abgenommen | Wärmefluss, reversible Phasenwechsel |
+| M3 – Elektrik DC | ✅ umgesetzt, wartet auf Abnahme | prüfbare Serien-/Parallelschaltungen |
 | M4 – Mechanik | ⏳ offen | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz | ⏳ offen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ⏳ offen | eigenes Modellkraftwerk baubar |
@@ -50,10 +50,19 @@ Offen aus §3.2 (bewusst verschoben): Auswahl/Kopieren/Einfügen/Drehen/Spiegeln
 
 Offen aus dem M2-Vorschlag: Profiling auf echtem iPhone (👤), ggf. Web Worker.
 
-## Nächster Meilenstein: M3 – Elektrik DC (Vorschlag)
+## M3 – Elektrik DC (umgesetzt)
 
-1. Leitende Materialien und Bauteile mit Ports (Batterie/Quelle, Widerstand, Lampe, Schalter, Kabel als Rasterleiter).
-2. Netzextraktion aus dem Raster (zusammenhängende Leiter → Knoten), Knotenpotentialverfahren, Warnstatus bei Nichtkonvergenz oder Kurzschluss.
-3. Joulesche Wärme fließt in das Wärmefeld (gemeinsame Energiebilanz).
-4. Messansicht Spannung/Strom/Leistung; Inspektorwerte für Bauteile.
-5. Tests T05–T08.
+- Leitermaterialien Kupfer und Metall (Tag `conductor`), Isolierstoff; zusammenhängende Leiterzellen bilden je einen Netzknoten.
+- Datengetriebener Bauteilkatalog (`src/content/components`): Netzteil (ideal, mit Strombegrenzung), Batterie (Leerlaufspannung, Innenwiderstand, Kapazität), Widerstand, Lampe, Heizelement, Schalter, Sicherung, Voltmeter, Amperemeter, Masse. Bauteile belegen Rasterzellen (Gehäuse) und haben Ports an den Enden; Drehen in 90°-Schritten.
+- Netzaufbau nur nach Topologieänderung; Modifizierte Knotenanalyse je Netzinsel und Tick; Warnstatus statt Werten bei singulären Systemen (kurzgeschlossene ideale Quelle, parallele ideale Quellen).
+- Verlustwärme I²R geht als Energie in die Gehäusezellen und weiter über das Wärmefeld; Bauteile werden bei Übertemperatur dauerhaft offen. Batterieladung ist Teil der Energiebilanz, Netzteilenergie wird als extern gebucht.
+- Werkzeug „Bauteil“ mit Vorschau und Port-Markierungen, Inspektor mit Messwerten, Parametern, Schalten, Rücksetzen, Entfernen; Elektrikansicht (Potential gegen Masse); Bilanzblatt mit elektrischen Leistungen.
+- Speicherformat v3 mit Bauteilen; v1/v2 werden weiter gelesen.
+
+## Nächster Meilenstein: M4 – Mechanik (Vorschlag)
+
+1. Wellennetz: Wellen-/Achsbauteile mit Trägheitsmoment, Drehzahl, Reibung; gekoppelte Wellen als ein Knoten.
+2. DC-Motor und DC-Generator als gemeinsames Maschinenmodell (Quellenspannung ∝ Drehzahl, Drehmoment ∝ Strom, Innenwiderstand) – koppelt Elektrik und Mechanik in der Energiebilanz.
+3. Antrieb (z. B. Handkurbel/externer Antrieb mit begrenzter Leistung), Bremse/Last, Schwungrad.
+4. Mechanik-Messansicht (Drehzahl, Drehmoment, Richtung).
+5. Tests T09 (Last erhöht Gegenmoment) und T10 (Motor-Generator-Schleife ohne Netto-Energiegewinn).

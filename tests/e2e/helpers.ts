@@ -13,7 +13,9 @@ type HookFn =
   | 'materialAt'
   | 'energyResidualRelative'
   | 'energyExternal'
-  | 'viewMode';
+  | 'viewMode'
+  | 'components'
+  | 'componentResult';
 
 export async function hook<T = unknown>(page: Page, fn: HookFn, ...args: unknown[]): Promise<T> {
   return page.evaluate(
