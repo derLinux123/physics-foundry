@@ -1,17 +1,17 @@
-# Simulationsregeln (M1)
+# Simulationsregeln (M2)
 
-Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/materials/reactions.ts`.
+Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
 ## Welt
 
 - Raster `width × height`, Standard 192 × 128, wählbar 128 × 96 / 256 × 192. Zulässig 16…1024 je Achse.
 - Schwerkraft zeigt nach +y (unten). Weltränder sind geschlossen (wirken wie feste Wände).
-- Fester Zeitschritt Δt = 1/30 s Modellzeit. 1 Zelle = 1 cm Kantenlänge (Modellannahme, in M1 ohne Einfluss).
+- Fester Zeitschritt Δt = 1/30 s Modellzeit. 1 Zelle = 1 cm Kantenlänge, Zellvolumen 1 cm³ (für Masse und Wärmeleitung).
 - Luft (ID 0) ist ein passives, verdrängbares Medium und wird selbst nicht bewegt.
 
 ## Bewegung
 
-Jede Bewegung ist ein **Tausch** zweier Zellen inklusive aller Zustandsfelder (Material, Temperatur, Flags, Brenndauer, Farbvariante). Dadurch bleibt der Bestand jedes Materials durch Bewegung exakt erhalten.
+Jede Bewegung ist ein **Tausch** zweier Zellen inklusive aller Zustandsfelder (Material, Temperatur, latente Wärme, Masse, Flags, Brennstoff, Farbvariante). Dadurch bleibt der Bestand jedes Materials durch Bewegung exakt erhalten.
 
 Reihenfolge: Zeilen von unten nach oben; innerhalb einer Zeile zufällig (deterministisch) links→rechts oder rechts→links. Jede Zelle bewegt sich höchstens einmal pro Tick; bereits bewegte Zellen können in diesem Tick auch nicht verdrängt werden.
 
@@ -30,25 +30,45 @@ Vor jedem Bewegungsversuch: Mit Wahrscheinlichkeit `1 − mobility` bleibt die Z
 
 Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen). Flüssigkeiten schichten sich nach Dichte (Öl 900 über Wasser 1000). Seitlich tauschen Flüssigkeiten nicht mit anderen Flüssigkeiten (verhindert Durchmischen ohne Dichteursache).
 
-## Reaktionen
+## Schrittreihenfolge
 
-### Kontaktregeln
+1. Befehle (Werkzeuge, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Wärmeleitung inkl. Phasenwechsel · 6. Bestand/Bilanz.
 
-Datengetrieben in `src/content/materials/reactions.ts`. Geprüft wird jedes ungeordnete Paar orthogonaler Nachbarn einmal pro Tick (rechts, unten). Regeln nach Priorität sortiert; die **erste passende** Regel (in beiden Rollenzuordnungen) wird mit ihrer Wahrscheinlichkeit ausgeführt, sonst passiert für dieses Paar nichts. Jede Zelle reagiert höchstens einmal pro Tick. Materialien, die an keiner Regel teilnehmen können, werden übersprungen.
+## Wärme
 
-| Regel | Prio | Paar | p/Tick | Wirkung |
-|---|---|---|---|---|
-| `lava-water-quench` | 30 | Lava + Wasser | 0,2 | Lava → Stein, Wasser → Dampf |
-| `water-extinguish` | 20 | brennend + Wasser | 0,6 | Brand gelöscht, Wasser → Dampf |
-| `fire-spread` | 10 | brennend + brennbar (nicht brennend) | 1 × Entzündbarkeit | Nachbar entzündet |
-| `lava-ignite` | 10 | Lava + brennbar (nicht brennend) | 1 × Entzündbarkeit | Nachbar entzündet |
+**Zustand.** Jede Zelle hat Temperatur T (K), latente Wärme q (J, Fortschritt auf einem Phasenwechsel-Plateau) und Masse m (kg). Gezeichnete Zellen erhalten m = Dichte × 1 cm³ (Dampf: `paintDensity`) und die Zeichentemperatur des Materials.
 
-### Brennen
+**Enthalpie.** E = m · (h₀ + c · T) + q. Der Offset h₀ je Material wird so berechnet, dass E an jedem Phasenübergang stetig ist (Wasser bei 100 °C + L = Dampf bei 100 °C). Die Bilanz summiert E über alle Zellen.
 
-Brennen ist ein **Zustand** (Flag) einer brennbaren Zelle, keine Materie. Beim Entzünden erhält die Zelle eine Brenndauer `burnTicks ± burnTicksJitter/2`. Pro Tick −1; bei 0 wird die Zelle gemäß gewichteter Produktliste umgewandelt (Holz → 35 % Asche / 65 % Rauch, Öl → Rauch). Brennendes Öl fließt mit seinem Zustand weiter.
+**Energie zuführen** (`addEnergy`). Unterhalb eines Übergangs steigt T mit ΔT = ΔE/(m·c). Erreicht T die Übergangstemperatur, füllt sich q bei konstanter Temperatur; ist q ≥ m · L, wandelt die Zelle in das Zielmaterial um (gleiche Masse, gleiche Enthalpie) und überschüssige Energie erwärmt weiter. Abkühlen verläuft spiegelbildlich (q leert sich zuerst). Dadurch kein Flackern am Siedepunkt.
 
-Das Werkzeug „Zünden“ entzündet nur brennbare Zellen und wird als externer Eingriff gezählt.
+**Leitung.** Für jedes Paar orthogonaler Nachbarn a, b: Leitwert G = K · d · 2λₐλ_b/(λₐ+λ_b) mit K = 200 (Modellbeschleunigung) und d = 1 cm. Fluss P = G · (Tₐ − T_b) · Δt, begrenzt auf 25 % der Energie, die beide Zellen auf ihre gemeinsame Mischtemperatur bringen würde. Alle Flüsse werden aus den Temperaturen zu Tickbeginn berechnet und dann gemeinsam gebucht (reihenfolgeunabhängig, kein Überschwingen).
+
+**Weltgrenzen.** Standard: adiabat. Optional (Weltmenü) tauschen Randzellen mit einer Umgebung von 20 °C, Leitwert 2·K·d·λ je freier Seite; die Summe wird als „Weltgrenzen“ gebucht.
+
+**Werkzeuge Heizen/Kühlen.** Solange gedrückt: ΔT = ±300 K/s × Echtzeit je betroffener Zelle (jede Zelle einmal je Ereignis), ΔE = m·c·ΔT, Temperatur begrenzt auf 5 K … 5000 K. Die tatsächliche Enthalpieänderung wird als externe Energie gebucht; ausgelöste Phasenwechsel als externe Umwandlung.
+
+## Verbrennung
+
+Brennbare Stoffe haben Zündtemperatur, Flammentemperatur, Brenndauer (`burnTicks`) und `chemicalEnergy` (J/kg).
+
+- **Zünden:** nicht brennend, T ≥ Zündtemperatur und mindestens ein orthogonaler Nachbar mit Tag `oxidizer` (Luft). Der Brennstoffvorrat `aux` wird beim ersten Zünden auf `burnTicks` gesetzt.
+- **Brennen:** je Tick wird m · chemicalEnergy / burnTicks freigesetzt. Die Zelle nimmt davon höchstens so viel auf, wie sie bis zur Flammentemperatur braucht; der Rest ist Abgasverlust (protokolliert, nicht im Raster). `aux` sinkt um 1.
+- **Erlöschen:** kein Oxidationsmittel am Rand (erstickt, z. B. von Wasser umschlossen) oder T < Zündtemperatur − 50 K. Restbrennstoff bleibt erhalten.
+- **Ausbrennen:** `aux` = 0 → Umwandlung gemäß gewichteter Produktliste (Holz → 35 % Asche / 65 % Rauch, Öl → Rauch) bei gleicher Temperatur und Masse; die Enthalpiedifferenz zählt zur Verbrennungswärme.
+
+Abschrecken von Lava (Wasser verdampft, Lava erstarrt), Löschen (Wasser entzieht Wärme und erstickt) und Entzünden durch Lava entstehen allein aus diesen Regeln.
+
+## Kontaktregeln
+
+Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik unverändert aus M1: jedes ungeordnete Nachbarpaar einmal je Tick, erste passende Regel nach Priorität, Umwandlung enthalpieerhaltend.
 
 ## Bilanz
 
-`MaterialLedger`: für jedes Material gilt jederzeit `Bestand = Start + Werkzeuge + Reaktionen`. Reaktionen ersetzen Zellen 1:1 (Summe der Reaktionsdeltas = 0). Die Bilanzanzeige zeigt die Abweichung; sie muss 0 sein und wird in Tests jeden Tick geprüft.
+`MaterialLedger`:
+
+- Bestand je Material: `Bestand = Start + Werkzeuge + Umwandlung` (exakt, ganzzahlig).
+- Masse: `M = M₀ + M_Werkzeuge` (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse).
+- Energie: `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen` (Gleitkomma, relative Abweichung typ. < 1e-12).
+
+Das Bilanzblatt zeigt alle Terme und die Abweichungen; Tests prüfen sie jeden Tick.

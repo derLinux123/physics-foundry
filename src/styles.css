@@ -155,6 +155,67 @@ input:focus-visible {
   text-overflow: ellipsis;
 }
 
+.icon-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* --- Ansichtsumschalter und Temperaturlegende --- */
+#btn-view {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  background: rgba(23, 27, 33, 0.9);
+}
+
+.legend {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: min(240px, calc(100% - 16px));
+  background: rgba(10, 12, 15, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px 4px;
+  pointer-events: none;
+  font: 11px/1.2 ui-monospace, 'SF Mono', Menlo, monospace;
+  color: var(--muted);
+}
+
+.legend[hidden] {
+  display: none;
+}
+
+.legend-bar {
+  height: 10px;
+  border-radius: 3px;
+}
+
+.legend-labels {
+  position: relative;
+  height: 14px;
+  margin: 2px 12px 0;
+}
+
+.legend-labels span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+
+.legend-labels span:first-child {
+  transform: translateX(-25%);
+}
+
+.legend-labels span:last-child {
+  transform: translateX(-80%);
+}
+
+.legend-unit {
+  text-align: center;
+  font-size: 10px;
+}
+
 /* --- Welt --- */
 .stage {
   grid-area: stage;
@@ -587,6 +648,24 @@ th {
   color: var(--muted);
   font-weight: 500;
   font-size: 11px;
+}
+
+table.kv td:last-child {
+  white-space: nowrap;
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+label.check input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
 }
 
 td.ok {

@@ -1,4 +1,4 @@
-export type ToolId = 'hand' | 'brush' | 'eraser' | 'line' | 'rect' | 'circle' | 'fill' | 'pipette' | 'ignite';
+export type ToolId = 'hand' | 'brush' | 'eraser' | 'line' | 'rect' | 'circle' | 'fill' | 'pipette' | 'heat' | 'cool';
 
 export interface ToolInfo {
   id: ToolId;
@@ -18,7 +18,8 @@ export const TOOLS: readonly ToolInfo[] = [
   { id: 'rect', label: 'Rechteck', icon: 'rect', sized: true, fillable: true, hint: 'Ziehen für ein Rechteck' },
   { id: 'circle', label: 'Kreis', icon: 'circle', sized: true, fillable: true, hint: 'Vom Mittelpunkt aus ziehen' },
   { id: 'fill', label: 'Füllen', icon: 'fill', sized: false, fillable: false, hint: 'Zusammenhängende Fläche gleichen Materials füllen' },
-  { id: 'ignite', label: 'Zünden', icon: 'flame', sized: true, fillable: false, hint: 'Brennbares entzünden (externer Eingriff)' },
+  { id: 'heat', label: 'Heizen', icon: 'flame', sized: true, fillable: false, hint: 'Gedrückt halten: erwärmt um 300 K/s (externe Energie)' },
+  { id: 'cool', label: 'Kühlen', icon: 'snow', sized: true, fillable: false, hint: 'Gedrückt halten: kühlt um 300 K/s (externe Energie)' },
   { id: 'pipette', label: 'Pipette', icon: 'pipette', sized: false, fillable: false, hint: 'Zelle prüfen und Material übernehmen' },
   { id: 'hand', label: 'Hand', icon: 'hand', sized: false, fillable: false, hint: 'Ansicht mit einem Finger verschieben' },
 ];

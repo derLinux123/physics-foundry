@@ -1,10 +1,10 @@
 import type { MaterialDefinition } from '../../engine/materials/types';
 
 /**
- * Datengetriebener Materialkatalog (M1). Stoffwerte sind gerundete,
- * plausibilisierte Modellwerte in SI-Einheiten, keine Referenzdaten.
- * Thermische und elektrische Werte werden erst ab M2/M3 verwendet.
- * Reihenfolge = Material-ID. "air" muss die ID 0 besitzen.
+ * Datengetriebener Materialkatalog. Stoffwerte sind gerundete, plausibilisierte
+ * Modellwerte in SI-Einheiten, keine Referenzdaten (siehe docs/MATERIAL_CATALOG.md).
+ * Elektrische Werte werden erst ab M3 verwendet.
+ * Reihenfolge = Material-ID. "air" muss die ID 0 besitzen; neue Stoffe hinten anfügen.
  */
 export const MATERIALS: readonly MaterialDefinition[] = [
   {
@@ -15,11 +15,11 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     heatCapacity: 1005,
     thermalConductivity: 0.026,
     electricalResistivity: 1e16,
-    tags: ['ambient'],
+    tags: ['ambient', 'oxidizer'],
     color: [20, 23, 28],
     colorVariance: 0,
     category: 'environment',
-    description: 'Umgebungsluft bei Referenzdruck. Passives, verdrängbares Medium; wird im M1 nicht selbst bewegt.',
+    description: 'Umgebungsluft bei Referenzdruck. Passives, verdrängbares Medium; leitet Wärme schlecht, ermöglicht Verbrennung.',
   },
   {
     key: 'sand',
@@ -80,12 +80,16 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     boilingPointK: 373.15,
     latentHeatFusion: 334_000,
     latentHeatVaporization: 2_257_000,
-    tags: ['liquid', 'extinguisher'],
+    tags: ['liquid'],
     color: [46, 116, 214],
     colorVariance: 10,
     category: 'liquid',
     motion: { mobility: 1, dispersion: 5 },
-    description: 'Fließt und breitet sich aus. Löscht Brände (wird dabei qualitativ zu Dampf).',
+    transitions: {
+      below: { temperatureK: 273.15, to: 'ice', latentHeat: 334_000 },
+      above: { temperatureK: 373.15, to: 'steam', latentHeat: 2_257_000 },
+    },
+    description: 'Fließt und breitet sich aus. Gefriert bei 0 °C, siedet bei 100 °C (Umgebungsdruck). Kühlt und erstickt Brände.',
   },
   {
     key: 'oil',
@@ -103,8 +107,8 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     colorVariance: 8,
     category: 'liquid',
     motion: { mobility: 0.85, dispersion: 3 },
-    combustion: { ignitability: 0.14, burnTicks: 90, burnTicksJitter: 60, products: [{ material: 'smoke', weight: 1 }] },
-    description: 'Leichter als Wasser, schwimmt auf. Brennbar; brennendes Öl fließt weiter.',
+    combustion: { ignitionTemperatureK: 530, flameTemperatureK: 1300, burnTicks: 90, products: [{ material: 'smoke', weight: 1 }] },
+    description: 'Leichter als Wasser, schwimmt auf. Entzündet sich ab ca. 257 °C an Luft; brennendes Öl fließt weiter.',
   },
   {
     key: 'lava',
@@ -116,12 +120,15 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     electricalResistivity: 10,
     viscosity: 100,
     meltingPointK: 1300,
-    tags: ['liquid', 'molten', 'igniter'],
-    color: [236, 98, 26],
-    colorVariance: 30,
+    latentHeatFusion: 400_000,
+    tags: ['liquid', 'molten'],
+    color: [150, 52, 22],
+    colorVariance: 18,
     category: 'liquid',
     motion: { mobility: 0.25, dispersion: 1 },
-    description: 'Vereinfachte Gesteinsschmelze: zäh, sehr dicht, entzündet Brennbares, erstarrt mit Wasser zu Stein. Abkühlung erst ab M2.',
+    transitions: { below: { temperatureK: 1300, to: 'stone', latentHeat: 400_000 } },
+    paintTemperatureK: 1450,
+    description: 'Vereinfachte Gesteinsschmelze (gezeichnet mit 1177 °C). Erstarrt unter 1027 °C zu Stein und gibt dabei Schmelzwärme ab.',
   },
   {
     key: 'steam',
@@ -129,7 +136,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     phase: 'gas',
     density: 0.6,
     heatCapacity: 2010,
-    thermalConductivity: 0.025,
+    thermalConductivity: 20,
     electricalResistivity: 1e14,
     boilingPointK: 373.15,
     tags: ['gas'],
@@ -137,7 +144,10 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     colorVariance: 12,
     category: 'gas',
     motion: { mobility: 0.9, dispersion: 3 },
-    description: 'Leichter als Luft, steigt auf und verteilt sich. Kondensation erst ab M2.',
+    transitions: { below: { temperatureK: 373.15, to: 'water', latentHeat: 2_257_000 } },
+    paintTemperatureK: 393.15,
+    paintDensity: 1000,
+    description: 'Steigt auf, kondensiert unter 100 °C wieder zu Wasser. Eine Dampfzelle trägt die Stoffmenge einer Wasserzelle (keine Kompression modelliert).',
   },
   {
     key: 'smoke',
@@ -152,7 +162,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     colorVariance: 14,
     category: 'gas',
     motion: { mobility: 0.7, dispersion: 2 },
-    description: 'Verbrennungsprodukt; Modellwert der Dichte entspricht warmem Rauchgas, steigt daher auf.',
+    description: 'Verbrennungsprodukt; übernimmt Masse und Wärme des verbrannten Stoffs. Modellwert der Dichte entspricht warmem Rauchgas, steigt daher auf.',
   },
   {
     key: 'stone',
@@ -162,12 +172,14 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     heatCapacity: 790,
     thermalConductivity: 2.5,
     electricalResistivity: 1e9,
-    meltingPointK: 1500,
+    meltingPointK: 1300,
+    latentHeatFusion: 400_000,
     tags: ['solid', 'mineral'],
     color: [116, 119, 126],
     colorVariance: 14,
     category: 'solid',
-    description: 'Ortsfester Baukörper.',
+    transitions: { above: { temperatureK: 1300, to: 'lava', latentHeat: 400_000 } },
+    description: 'Ortsfester Baukörper. Schmilzt im Modell über 1027 °C zu Lava.',
   },
   {
     key: 'wood',
@@ -183,15 +195,15 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     colorVariance: 16,
     category: 'solid',
     combustion: {
-      ignitability: 0.035,
+      ignitionTemperatureK: 573,
+      flameTemperatureK: 1200,
       burnTicks: 300,
-      burnTicksJitter: 200,
       products: [
         { material: 'ash', weight: 0.35 },
         { material: 'smoke', weight: 0.65 },
       ],
     },
-    description: 'Ortsfester, brennbarer Baukörper. Brennt zu Asche und Rauch ab.',
+    description: 'Ortsfester, brennbarer Baukörper. Entzündet sich ab 300 °C an Luft, brennt zu Asche und Rauch ab.',
   },
   {
     key: 'glass',
@@ -221,6 +233,24 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     color: [158, 164, 174],
     colorVariance: 6,
     category: 'solid',
-    description: 'Ortsfester Baukörper (generischer Stahl). Wärme- und Stromleitung ab M2/M3.',
+    description: 'Ortsfester Baukörper (generischer Stahl), guter Wärmeleiter. Schmelzen und Stromleitung folgen später.',
+  },
+  {
+    key: 'ice',
+    name: 'Eis',
+    phase: 'solid',
+    density: 917,
+    heatCapacity: 2100,
+    thermalConductivity: 2.2,
+    electricalResistivity: 1e7,
+    meltingPointK: 273.15,
+    latentHeatFusion: 334_000,
+    tags: ['solid'],
+    color: [178, 222, 240],
+    colorVariance: 8,
+    category: 'solid',
+    transitions: { above: { temperatureK: 273.15, to: 'water', latentHeat: 334_000 } },
+    paintTemperatureK: 258.15,
+    description: 'Gefrorenes Wasser (gezeichnet mit −15 °C). Schmilzt bei 0 °C unter Aufnahme der Schmelzwärme. Ortsfest, schwimmt im Modell nicht.',
   },
 ];

@@ -12,6 +12,22 @@ export type Preview =
   | { kind: 'marker'; x: number; y: number };
 
 const FIRE_SHADES = 32;
+export type ViewMode = 'material' | 'temperature';
+
+/** Temperaturskala der Messansicht (°C → sRGB). Auch für die Legende verwendet. */
+export const TEMPERATURE_STOPS: readonly [number, readonly [number, number, number]][] = [
+  [-100, [40, 30, 140]],
+  [-20, [40, 100, 230]],
+  [0, [90, 190, 240]],
+  [20, [44, 50, 58]],
+  [60, [130, 70, 40]],
+  [100, [200, 60, 40]],
+  [300, [255, 120, 0]],
+  [700, [255, 210, 0]],
+  [1500, [255, 255, 255]],
+];
+const TEMP_LUT_MAX_K = 3000;
+const GLOW_START_K = 750;
 
 /**
  * Einfacher, robuster Canvas-2D-Renderer: Zellraster → ImageData (1 Pixel je Zelle)
@@ -25,6 +41,10 @@ export class Renderer {
   private pixels: Uint32Array;
   private lut: Uint32Array;
   private fire: Uint32Array;
+  private tempLut: Uint32Array;
+  private tempLutAir: Uint32Array;
+  private glowLut: Uint32Array;
+  viewMode: ViewMode = 'material';
   private dpr = 1;
   private cssW = 1;
   private cssH = 1;
@@ -47,6 +67,9 @@ export class Renderer {
     this.setWorldSize(width, height);
     this.lut = buildLut(registry);
     this.fire = buildFirePalette();
+    this.tempLut = buildTemperatureLut(1);
+    this.tempLutAir = buildTemperatureLut(0.55);
+    this.glowLut = buildGlowLut();
   }
 
   setWorldSize(width: number, height: number): void {
@@ -72,11 +95,32 @@ export class Renderer {
     const lut = this.lut;
     const fire = this.fire;
     const flicker = tick >> 1;
-    for (let i = 0; i < grid.size; i++) {
-      if ((flags[i]! & FLAG_BURNING) !== 0) {
-        px[i] = fire[hash2(i, flicker) % FIRE_SHADES]!;
-      } else {
-        px[i] = lut[(mat[i]! << 8) | variant[i]!]!;
+    const T = grid.temperature;
+    const air = this.registry.airId;
+    if (this.viewMode === 'temperature') {
+      const tl = this.tempLut;
+      const ta = this.tempLutAir;
+      for (let i = 0; i < grid.size; i++) {
+        const k = Math.max(0, Math.min(TEMP_LUT_MAX_K, Math.round(T[i]!)));
+        px[i] = mat[i] === air ? ta[k]! : tl[k]!;
+      }
+    } else {
+      const glow = this.glowLut;
+      for (let i = 0; i < grid.size; i++) {
+        if ((flags[i]! & FLAG_BURNING) !== 0) {
+          px[i] = fire[hash2(i, flicker) % FIRE_SHADES]!;
+          continue;
+        }
+        const base = lut[(mat[i]! << 8) | variant[i]!]!;
+        const t = T[i]!;
+        if (t > GLOW_START_K && mat[i] !== air) {
+          // Glühen heißer Materie (sichtbar ab ca. 480 °C)
+          const k = Math.min(TEMP_LUT_MAX_K, Math.round(t));
+          const a = Math.min(1, (t - GLOW_START_K) / 700) * 0.85;
+          px[i] = mix(base, glow[k]!, a);
+        } else {
+          px[i] = base;
+        }
       }
     }
     this.bctx.putImageData(this.image, 0, 0);
@@ -172,6 +216,49 @@ function buildFirePalette(): Uint32Array {
     p[i] = rgba(230 + 25 * t, 70 + 150 * t * t, 20 + 60 * t * t * t);
   }
   return p;
+}
+
+function lerpStops(c: number): [number, number, number] {
+  const st = TEMPERATURE_STOPS;
+  if (c <= st[0]![0]) return [...st[0]![1]];
+  for (let k = 1; k < st.length; k++) {
+    const [c1, col1] = st[k]!;
+    if (c <= c1) {
+      const [c0, col0] = st[k - 1]!;
+      const f = (c - c0) / (c1 - c0);
+      return [col0[0] + (col1[0] - col0[0]) * f, col0[1] + (col1[1] - col0[1]) * f, col0[2] + (col1[2] - col0[2]) * f];
+    }
+  }
+  return [...st[st.length - 1]![1]];
+}
+
+function buildTemperatureLut(scale: number): Uint32Array {
+  const lut = new Uint32Array(TEMP_LUT_MAX_K + 1);
+  for (let k = 0; k <= TEMP_LUT_MAX_K; k++) {
+    const [r, g, b] = lerpStops(k - 273.15);
+    lut[k] = rgba(r * scale, g * scale, b * scale);
+  }
+  return lut;
+}
+
+/** Vereinfachte Glühfarbe: dunkelrot → orange → gelblich-weiß. */
+function buildGlowLut(): Uint32Array {
+  const lut = new Uint32Array(TEMP_LUT_MAX_K + 1);
+  for (let k = 0; k <= TEMP_LUT_MAX_K; k++) {
+    const t = Math.max(0, Math.min(1, (k - GLOW_START_K) / 1200));
+    lut[k] = rgba(170 + 85 * Math.min(1, t * 2), 30 + 200 * t, 10 + 160 * t * t);
+  }
+  return lut;
+}
+
+function mix(a: number, b: number, f: number): number {
+  const ar = a & 255;
+  const ag = (a >>> 8) & 255;
+  const ab = (a >>> 16) & 255;
+  const br = b & 255;
+  const bg = (b >>> 8) & 255;
+  const bb = (b >>> 16) & 255;
+  return rgba(ar + (br - ar) * f, ag + (bg - ag) * f, ab + (bb - ab) * f);
 }
 
 function rgba(r: number, g: number, b: number): number {

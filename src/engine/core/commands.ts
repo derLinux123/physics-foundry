@@ -2,6 +2,7 @@
  * Externe Eingriffe in die Welt. Sie werden gesammelt und am Beginn eines Ticks
  * (bzw. im Pausenzustand sofort) in Reihenfolge angewendet. Materialien werden
  * über ihren Schlüssel referenziert, damit Befehlsprotokolle stabil bleiben.
+ * Alle Stoff- und Energieänderungen durch Eingriffe werden als extern bilanziert.
  */
 export type WorldCommand =
   | { kind: 'checkpoint' }
@@ -13,4 +14,6 @@ export type WorldCommand =
   | { kind: 'rect'; material: string; diameter: number; x0: number; y0: number; x1: number; y1: number; filled: boolean }
   | { kind: 'circle'; material: string; diameter: number; cx: number; cy: number; r: number; filled: boolean }
   | { kind: 'fill'; material: string; x: number; y: number }
-  | { kind: 'ignite'; diameter: number; x0: number; y0: number; x1: number; y1: number };
+  /** Ändert die Temperatur aller berührten Zellen um deltaK (Energie m·c·ΔT, über Phasenwechsel hinweg). */
+  | { kind: 'heat'; diameter: number; x0: number; y0: number; x1: number; y1: number; deltaK: number }
+  | { kind: 'settings'; ambientExchange: boolean };

@@ -61,7 +61,7 @@ test.describe('T17 – Oberfläche vollständig erreichbar', () => {
     await expect(menu).toBeHidden();
     await page.getByRole('button', { name: 'Bilanz' }).click();
     await expect(page.locator('#sheet-balance')).toBeVisible();
-    await expect(page.locator('#balance-body table')).toBeVisible();
+    await expect(page.locator('#balance-body table').first()).toBeVisible();
   });
 
   test('keine Laufzeitfehler beim Start', async ({ page }) => {

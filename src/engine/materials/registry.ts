@@ -1,3 +1,4 @@
+import { MODEL } from '../core/units';
 import type { CellMatch, ContactRule, Material, MaterialDefinition, MaterialId, Phase } from './types';
 
 export const PHASE_SOLID = 0;
@@ -44,8 +45,25 @@ export class MaterialRegistry {
   readonly slide: Float64Array;
   readonly dispersion: Uint8Array;
   readonly combustible: Uint8Array;
-  readonly ignitability: Float64Array;
   readonly passive: Uint8Array;
+  // Thermik
+  readonly heatCapacity: Float64Array;
+  readonly conductivity: Float64Array;
+  /** Enthalpie-Offset in J/kg, sodass Phasenwechsel energieerhaltend sind. */
+  readonly enthalpyOffset: Float64Array;
+  readonly upT: Float64Array;
+  readonly upTo: Int16Array;
+  readonly upL: Float64Array;
+  readonly loT: Float64Array;
+  readonly loTo: Int16Array;
+  readonly loL: Float64Array;
+  readonly paintT: Float64Array;
+  readonly paintMass: Float64Array;
+  readonly oxidizer: Uint8Array;
+  readonly ignitionT: Float64Array;
+  readonly flameT: Float64Array;
+  /** Chemische Energie, die je Tick und kg brennenden Stoffs freigesetzt wird (J/kg). */
+  readonly burnRate: Float64Array;
   readonly rules: readonly CompiledRule[];
   /** 1, wenn eine Zelle dieses Materials an irgendeiner Kontaktregel teilnehmen kann. */
   readonly reactive: Uint8Array;
@@ -64,8 +82,22 @@ export class MaterialRegistry {
     this.slide = new Float64Array(n);
     this.dispersion = new Uint8Array(n);
     this.combustible = new Uint8Array(n);
-    this.ignitability = new Float64Array(n);
     this.passive = new Uint8Array(n);
+    this.heatCapacity = new Float64Array(n);
+    this.conductivity = new Float64Array(n);
+    this.enthalpyOffset = new Float64Array(n);
+    this.upT = new Float64Array(n).fill(Infinity);
+    this.upTo = new Int16Array(n).fill(-1);
+    this.upL = new Float64Array(n);
+    this.loT = new Float64Array(n).fill(-Infinity);
+    this.loTo = new Int16Array(n).fill(-1);
+    this.loL = new Float64Array(n);
+    this.paintT = new Float64Array(n);
+    this.paintMass = new Float64Array(n);
+    this.oxidizer = new Uint8Array(n);
+    this.ignitionT = new Float64Array(n).fill(Infinity);
+    this.flameT = new Float64Array(n);
+    this.burnRate = new Float64Array(n);
     for (const m of this.materials) {
       this.phase[m.id] = PHASE_CODE[m.phase];
       this.density[m.id] = m.density;
@@ -73,9 +105,31 @@ export class MaterialRegistry {
       this.slide[m.id] = m.motion?.slide ?? 0;
       this.dispersion[m.id] = m.motion?.dispersion ?? 0;
       this.combustible[m.id] = m.combustion ? 1 : 0;
-      this.ignitability[m.id] = m.combustion?.ignitability ?? 0;
       this.passive[m.id] = m.phase === 'solid' || !m.motion ? 1 : 0;
+      this.heatCapacity[m.id] = m.heatCapacity;
+      this.conductivity[m.id] = m.thermalConductivity;
+      this.paintT[m.id] = m.paintTemperatureK ?? MODEL.ambientK;
+      this.paintMass[m.id] = (m.paintDensity ?? m.density) * MODEL.cellVolumeM3;
+      this.oxidizer[m.id] = m.tags.includes('oxidizer') ? 1 : 0;
+      const up = m.transitions?.above;
+      if (up) {
+        this.upT[m.id] = up.temperatureK;
+        this.upTo[m.id] = this.id(up.to);
+        this.upL[m.id] = up.latentHeat;
+      }
+      const lo = m.transitions?.below;
+      if (lo) {
+        this.loT[m.id] = lo.temperatureK;
+        this.loTo[m.id] = this.id(lo.to);
+        this.loL[m.id] = lo.latentHeat;
+      }
+      if (m.combustion) {
+        this.ignitionT[m.id] = m.combustion.ignitionTemperatureK;
+        this.flameT[m.id] = m.combustion.flameTemperatureK;
+        this.burnRate[m.id] = (m.chemicalEnergy ?? 0) / m.combustion.burnTicks;
+      }
     }
+    this.computeEnthalpyOffsets();
     this.rules = rules
       .map((r, index) => this.compileRule(r, index))
       .sort((x, y) => y.priority - x.priority || x.index - y.index);
@@ -85,6 +139,28 @@ export class MaterialRegistry {
         (c.material < 0 || c.material === m.id) && (!c.tagMask || c.tagMask[m.id] === 1) && (c.burning !== 1 || this.combustible[m.id] === 1);
       this.reactive[m.id] = this.rules.some((r) => canMatch(r.a) || canMatch(r.b)) ? 1 : 0;
     }
+  }
+
+  /**
+   * Offsets entlang der Phasenketten: off(hoch) = off(tief) + c_tief·T + L − c_hoch·T.
+   * Damit gilt für jede Zelle E = m·(off + c·T + latent), stetig über alle Übergänge.
+   */
+  private computeEnthalpyOffsets(): void {
+    const done = new Uint8Array(this.count);
+    const resolve = (id: number, depth: number): number => {
+      if (depth > this.count) throw new Error('Phase transition cycle');
+      if (done[id]) return this.enthalpyOffset[id]!;
+      const lo = this.loTo[id]!;
+      let off = 0;
+      if (lo >= 0) {
+        const t = this.loT[id]!;
+        off = resolve(lo, depth + 1) + this.heatCapacity[lo]! * t + this.loL[id]! - this.heatCapacity[id]! * t;
+      }
+      this.enthalpyOffset[id] = off;
+      done[id] = 1;
+      return off;
+    };
+    for (let id = 0; id < this.count; id++) resolve(id, 0);
   }
 
   get(id: MaterialId): Material {
@@ -163,12 +239,34 @@ function validateDefinitions(defs: readonly MaterialDefinition[]): void {
     }
     if (d.combustion) {
       const c = d.combustion;
-      if (!(c.burnTicks > 0) || c.burnTicksJitter < 0 || c.products.length === 0) throw new Error(`Material ${d.key}: invalid combustion spec`);
+      if (!(c.burnTicks > 0) || c.products.length === 0 || !(c.ignitionTemperatureK > 0) || !(c.flameTemperatureK > c.ignitionTemperatureK)) {
+        throw new Error(`Material ${d.key}: invalid combustion spec`);
+      }
+      if (!(d.chemicalEnergy !== undefined && d.chemicalEnergy > 0)) throw new Error(`Material ${d.key}: combustible materials need chemicalEnergy`);
+    }
+    for (const v of [d.paintTemperatureK, d.paintDensity]) {
+      if (v !== undefined && !(Number.isFinite(v) && v > 0)) throw new Error(`Material ${d.key}: paint values must be positive`);
     }
   }
+  const byKey = new Map(defs.map((d) => [d.key, d]));
   for (const d of defs) {
     for (const p of d.combustion?.products ?? []) {
       if (!keys.has(p.material)) throw new Error(`Material ${d.key}: unknown combustion product "${p.material}"`);
     }
+    const { above, below } = d.transitions ?? {};
+    for (const [t, dir] of [
+      [above, 'above'],
+      [below, 'below'],
+    ] as const) {
+      if (!t) continue;
+      const other = byKey.get(t.to);
+      if (!other) throw new Error(`Material ${d.key}: unknown transition target "${t.to}"`);
+      if (!(t.temperatureK > 0 && Number.isFinite(t.latentHeat) && t.latentHeat >= 0)) throw new Error(`Material ${d.key}: invalid transition values`);
+      const back = dir === 'above' ? other.transitions?.below : other.transitions?.above;
+      if (!back || back.to !== d.key || back.temperatureK !== t.temperatureK || back.latentHeat !== t.latentHeat) {
+        throw new Error(`Material ${d.key}: transition to "${t.to}" must be mirrored by an identical reverse transition`);
+      }
+    }
+    if (above && below && !(below.temperatureK < above.temperatureK)) throw new Error(`Material ${d.key}: below transition must be colder than above`);
   }
 }

@@ -21,6 +21,8 @@ describe('Speicherformat', () => {
     expect(back.seed).toBe(9);
     expect(count(back, 'water')).toBe(64);
     expect(back.ledger.external[back.registry.id('water')]).toBe(64);
+    expect(back.ledger.energyNow).toBe(sim.ledger.energyNow);
+    expect(back.ledger.energyResidualRelative()).toBeLessThan(1e-12);
   });
 
   it('lehnt zukünftige Versionen ab', () => {
@@ -44,20 +46,63 @@ describe('Speicherformat', () => {
     expect(() => deserializeWorld(JSON.stringify(f))).toThrow(/Unbekanntes Material/);
     const g = base();
     const bytes = new Uint8Array(400).fill(200);
+    expect(bytes.length).toBe(400);
     g.cells.material = toBase64(bytes);
     expect(() => deserializeWorld(JSON.stringify(g))).toThrow(/ungültige Material-IDs/);
   });
 
-  it('lehnt NaN-Temperaturen ab', () => {
+  it('lehnt NaN-Temperaturen, negative Massen und nicht-endliche Bilanzwerte ab', () => {
     const f = base();
-    f.cells.temperature = toBase64(new Float32Array(400).fill(Number.NaN));
+    f.cells.temperature = toBase64(new Float64Array(400).fill(Number.NaN));
     expect(() => deserializeWorld(JSON.stringify(f))).toThrow(/Temperatur/);
+    const g = base();
+    g.cells.mass = toBase64(new Float64Array(400).fill(-1));
+    expect(() => deserializeWorld(JSON.stringify(g))).toThrow(/Masse/);
+    const h = JSON.parse(JSON.stringify(base()));
+    h.ledger.energyExternal = 'x';
+    expect(() => deserializeWorld(JSON.stringify(h))).toThrow(SaveError);
+  });
+
+  it('migriert v1-Spielstände (M1) mit Maltemperatur und Malmasse', () => {
+    const sim = makeSim(20, 20, 9);
+    box(sim, 'lava', 2, 2, 3, 3);
+    box(sim, 'water', 5, 5, 6, 6);
+    const v2 = serializeWorld(sim);
+    const v1 = {
+      format: v2.format,
+      version: 1,
+      savedAt: v2.savedAt,
+      width: 20,
+      height: 20,
+      seed: 9,
+      tick: 0,
+      rngState: v2.rngState,
+      materials: v2.materials,
+      cells: { material: v2.cells.material, temperature: toBase64(new Float32Array(400).fill(293.15)), flags: v2.cells.flags, aux: v2.cells.aux, variant: v2.cells.variant },
+      ledger: { initial: [], external: [], reaction: [], externalIgnitions: 0 },
+      reactions: { ruleFires: {}, ignitions: 0, burnouts: 0 },
+    };
+    const back = deserializeWorld(JSON.stringify(v1));
+    expect(count(back, 'lava')).toBe(4);
+    const i = back.grid.index(2, 2);
+    expect(back.grid.temperature[i]).toBe(1450);
+    expect(back.grid.mass[i]).toBeCloseTo(2600e-6, 12);
+    expect(back.ledger.maxImbalance()).toBe(0);
+    expect(back.ledger.energyResidual()).toBe(0);
+  });
+
+  it('übernimmt Welteinstellungen', () => {
+    const sim = makeSim(20, 20);
+    sim.enqueue({ kind: 'settings', ambientExchange: true });
+    const back = deserializeWorld(JSON.stringify(serializeWorld(sim)));
+    expect(back.settings.ambientExchange).toBe(true);
   });
 
   it('nummeriert Materialien anhand ihrer Schlüssel um', () => {
     const f = base();
     // Registry mit umgekehrter Reihenfolge (außer Luft)
     const reordered = [MATERIALS[0]!, ...MATERIALS.slice(1).reverse()];
+    expect(reordered.length).toBe(MATERIALS.length);
     const reg = new MaterialRegistry(reordered, CONTACT_RULES);
     const sim = deserializeWorld(JSON.stringify(f), reg);
     expect(sim.ledger.counts[reg.id('sand')]).toBe(16);
@@ -102,6 +147,8 @@ describe('Undo/Redo und Eingriffe', () => {
     expect(count(sim, 'air')).toBe(400);
     expect(sim.ledger.external[sim.registry.id('water')]).toBe(0);
     expect(sim.ledger.maxImbalance()).toBe(0);
+    expect(Math.abs(sim.ledger.massResidual())).toBeLessThan(1e-15);
+    expect(sim.ledger.energyResidualRelative()).toBeLessThan(1e-12);
   });
 
   it('Eingriffe außerhalb der Welt werden ignoriert', () => {

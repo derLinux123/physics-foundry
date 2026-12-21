@@ -3,6 +3,9 @@ import { MODEL } from '../core/units';
 /** Zell-Flags (Bitmaske). */
 export const FLAG_BURNING = 1 << 0;
 
+/** Dichte der Umgebungsluft für leere Welten (muss zum Material "air" passen; Test prüft das). */
+export const AIR_DENSITY = 1.204;
+
 export const MIN_WORLD_SIZE = 16;
 export const MAX_WORLD_SIZE = 1024;
 
@@ -16,11 +19,18 @@ export class WorldGrid {
   readonly size: number;
   /** Material-ID je Zelle. */
   readonly material: Uint8Array;
-  /** Temperatur in Kelvin. In M1 vorhanden, aber nicht simuliert (konstant Umgebung). */
-  readonly temperature: Float32Array;
+  /** Temperatur in Kelvin. */
+  readonly temperature: Float64Array;
+  /**
+   * Latente Wärme in J/kg während eines Phasenwechsels. > 0: Zelle steht am oberen
+   * Übergang (schmilzt/verdampft), < 0: am unteren (erstarrt/kondensiert), sonst 0.
+   */
+  readonly latent: Float64Array;
+  /** Masse der Zelle in kg (bleibt bei Bewegung, Phasenwechsel und Umwandlung erhalten). */
+  readonly mass: Float64Array;
   /** Zustandsflags, z. B. FLAG_BURNING. */
   readonly flags: Uint8Array;
-  /** Zusatzwert: verbleibende Brenndauer in Ticks bei brennenden Zellen. */
+  /** Zusatzwert: verbleibende Brenndauer in Ticks (0 = noch nicht angebrannt). */
   readonly aux: Uint16Array;
   /** Kosmetische Farbvariation, wandert mit der Materie mit. */
   readonly variant: Uint8Array;
@@ -37,7 +47,10 @@ export class WorldGrid {
     this.height = height;
     this.size = width * height;
     this.material = new Uint8Array(this.size);
-    this.temperature = new Float32Array(this.size).fill(MODEL.ambientK);
+    this.temperature = new Float64Array(this.size).fill(MODEL.ambientK);
+    this.latent = new Float64Array(this.size);
+    // Zelle 0 ist Luft; Masse entsprechend Luftdichte (siehe Material "air").
+    this.mass = new Float64Array(this.size).fill(AIR_DENSITY * MODEL.cellVolumeM3);
     this.flags = new Uint8Array(this.size);
     this.aux = new Uint16Array(this.size);
     this.variant = new Uint8Array(this.size);
@@ -72,9 +85,17 @@ export class WorldGrid {
     tmp = v[i]!;
     v[i] = v[j]!;
     v[j] = tmp;
-    const tt = t[i]!;
+    let tt = t[i]!;
     t[i] = t[j]!;
     t[j] = tt;
+    const l = this.latent;
+    tt = l[i]!;
+    l[i] = l[j]!;
+    l[j] = tt;
+    const ms = this.mass;
+    tt = ms[i]!;
+    ms[i] = ms[j]!;
+    ms[j] = tt;
   }
 
   /** Kopie der gespeicherten (nicht abgeleiteten) Zustandsfelder. */
@@ -82,6 +103,8 @@ export class WorldGrid {
     return {
       material: this.material.slice(),
       temperature: this.temperature.slice(),
+      latent: this.latent.slice(),
+      mass: this.mass.slice(),
       flags: this.flags.slice(),
       aux: this.aux.slice(),
       variant: this.variant.slice(),
@@ -92,6 +115,8 @@ export class WorldGrid {
     if (s.material.length !== this.size) throw new Error('Snapshot size mismatch');
     this.material.set(s.material);
     this.temperature.set(s.temperature);
+    this.latent.set(s.latent);
+    this.mass.set(s.mass);
     this.flags.set(s.flags);
     this.aux.set(s.aux);
     this.variant.set(s.variant);
@@ -102,7 +127,9 @@ export class WorldGrid {
 
 export interface GridSnapshot {
   material: Uint8Array;
-  temperature: Float32Array;
+  temperature: Float64Array;
+  latent: Float64Array;
+  mass: Float64Array;
   flags: Uint8Array;
   aux: Uint16Array;
   variant: Uint8Array;

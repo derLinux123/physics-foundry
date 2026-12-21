@@ -12,6 +12,18 @@ export const MODEL = {
   ambientK: 293.15,
   /** Referenz-Umgebungsdruck in Pa. */
   ambientPa: 101_325,
+  /** Volumen einer Zelle in m³ (Würfel mit cellSizeM). */
+  cellVolumeM3: 1e-6,
+  /**
+   * Beschleunigung der Wärmeleitung. Mit realen Stoffwerten bräuchte Wärme
+   * durch eine 1-cm-Zelle Sekunden bis Minuten; der Faktor macht Thermik im
+   * Spieltempo sichtbar (entspricht einer kleineren thermischen Längenskala).
+   */
+  thermalAcceleration: 200,
+  /** Untere Temperaturgrenze des Modells in K (Kühlwerkzeug). */
+  minTemperatureK: 5,
+  /** Obere Temperaturgrenze des Modells in K (Heizwerkzeug). */
+  maxTemperatureK: 5000,
 } as const;
 
 export const kelvinToCelsius = (k: number): number => k - 273.15;

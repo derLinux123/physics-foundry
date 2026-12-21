@@ -2,16 +2,29 @@ export type MaterialId = number;
 export type Phase = 'solid' | 'granular' | 'liquid' | 'gas';
 export type PaletteCategory = 'granular' | 'liquid' | 'gas' | 'solid' | 'environment' | 'hidden';
 
-/** Verbrennungsverhalten eines brennbaren Stoffs (qualitativ in M1, siehe MODEL_LIMITATIONS). */
+/**
+ * Verbrennung (M2, thermisch): Eine brennbare Zelle entzündet sich, sobald sie die
+ * Zündtemperatur erreicht und an ein Oxidationsmittel (Tag "oxidizer") grenzt.
+ * Sie setzt über burnTicks gleichmäßig m · chemicalEnergy frei. Davon bleibt nur
+ * so viel in der Zelle, wie sie bis zur Flammentemperatur aufnehmen kann; der Rest
+ * gilt als mit dem Abgas abgeführt und wird als Abgasverlust bilanziert.
+ */
 export interface CombustionSpec {
-  /** Wahrscheinlichkeit je Tick und brennendem Nachbarn, entzündet zu werden. */
-  ignitability: number;
-  /** Mittlere Brenndauer in Ticks. */
+  /** Zündtemperatur in K. */
+  ignitionTemperatureK: number;
+  /** Flammentemperatur in K (Obergrenze der in der Zelle verbleibenden Wärme). */
+  flameTemperatureK: number;
+  /** Brenndauer in Ticks bei vollständigem Abbrand. */
   burnTicks: number;
-  /** Zufällige Streuung der Brenndauer in Ticks (± Hälfte). */
-  burnTicksJitter: number;
-  /** Reaktionsprodukte beim Ausbrennen (Gewichtung relativ). */
+  /** Reaktionsprodukte beim Ausbrennen (Gewichtung relativ). Produkte übernehmen Masse und Enthalpie. */
   products: readonly { material: string; weight: number }[];
+}
+
+/** Phasenübergang bei fester Temperatur (Umgebungsdruck), mit latenter Wärme in J/kg. */
+export interface PhaseTransition {
+  temperatureK: number;
+  to: string;
+  latentHeat: number;
 }
 
 /** Parameter der Rasterbewegung. */
@@ -51,6 +64,12 @@ export interface MaterialDefinition {
   category: PaletteCategory;
   motion?: MotionSpec;
   combustion?: CombustionSpec;
+  /** Übergang beim Überschreiten (above) bzw. Unterschreiten (below) einer Temperatur. Muss beidseitig konsistent sein. */
+  transitions?: { above?: PhaseTransition; below?: PhaseTransition };
+  /** Temperatur frisch gezeichneter Zellen in K (Standard: Umgebung). */
+  paintTemperatureK?: number;
+  /** Dichte für die Masse frisch gezeichneter Zellen (Standard: density). */
+  paintDensity?: number;
   /** Kurze Beschreibung des Modellverhaltens für den Inspektor. */
   description: string;
 }

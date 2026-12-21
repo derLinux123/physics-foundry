@@ -1,6 +1,19 @@
 import type { Page } from '@playwright/test';
 
-type HookFn = 'tick' | 'size' | 'count' | 'nonAirCells' | 'cellToClient' | 'playing' | 'imbalance' | 'zoom';
+type HookFn =
+  | 'tick'
+  | 'size'
+  | 'count'
+  | 'nonAirCells'
+  | 'cellToClient'
+  | 'playing'
+  | 'imbalance'
+  | 'zoom'
+  | 'temperatureAt'
+  | 'materialAt'
+  | 'energyResidualRelative'
+  | 'energyExternal'
+  | 'viewMode';
 
 export async function hook<T = unknown>(page: Page, fn: HookFn, ...args: unknown[]): Promise<T> {
   return page.evaluate(
@@ -57,4 +70,21 @@ export async function dragCells(page: Page, a: [number, number], b: [number, num
 
 export async function flushFrames(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+}
+
+/** Hält Maus oder Finger für `ms` Millisekunden auf einer Zelle. */
+export async function holdCell(page: Page, x: number, y: number, ms: number, touch: boolean): Promise<void> {
+  const p = await hook<{ x: number; y: number }>(page, 'cellToClient', x, y);
+  if (!touch) {
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.waitForTimeout(ms);
+    await page.mouse.up();
+    return;
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y, id: 1 }] });
+  await page.waitForTimeout(ms);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
 }

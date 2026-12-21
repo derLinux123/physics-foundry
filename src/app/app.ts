@@ -1,11 +1,11 @@
 import { Simulation, getDefaultRegistry } from '../engine/core/simulation';
-import { MODEL } from '../engine/core/units';
+import { MODEL, kelvinToCelsius } from '../engine/core/units';
 import { FLAG_BURNING } from '../engine/grid/world';
 import type { Material } from '../engine/materials/types';
 import { SaveError, deserializeWorld, serializeWorldToString } from '../engine/serialization/save';
 import { Camera } from '../input/camera';
 import { PointerController, type CellPoint } from '../input/pointer';
-import { Renderer, type Preview } from '../render/renderer';
+import { Renderer, TEMPERATURE_STOPS, type Preview, type ViewMode } from '../render/renderer';
 import { icon } from '../ui/icons';
 import { TOOLS, isToolId, toolInfo, type ToolId } from '../ui/tools';
 import { FixedStepLoop, SPEEDS } from './loop';
@@ -21,6 +21,8 @@ const SETTINGS_KEY = 'physics-foundry.settings.v1';
 const AUTOSAVE_INTERVAL_MS = 30_000;
 /** Ein Strich, der jünger ist, wird beim Beginn einer Zwei-Finger-Geste verworfen. */
 const STROKE_REVERT_MS = 300;
+/** Temperaturänderung des Heiz-/Kühlwerkzeugs in K pro Sekunde Echtzeit. */
+const HEAT_RATE_K_PER_S = 300;
 
 const CATEGORY_LABELS: Record<string, string> = {
   granular: 'Granulate',
@@ -43,9 +45,12 @@ interface Settings {
   filled: boolean;
   speedIndex: number;
   paletteOpen: boolean;
+  viewMode: ViewMode;
+  /** Voreinstellung für neue Welten: Wärmeaustausch über die Weltgrenzen. */
+  ambientExchange: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', ambientExchange: false };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -74,6 +79,7 @@ export class App {
   private lastToolCell: CellPoint | null = null;
   private anchor: CellPoint | null = null;
   private strokeStartedAt = 0;
+  private heating: { sign: number; from: CellPoint; to: CellPoint; last: number } | null = null;
   private lastPaintTool: ToolId = 'brush';
   private dirty = false;
   private lastUiUpdate = 0;
@@ -88,7 +94,7 @@ export class App {
     root.innerHTML = layoutHtml();
     this.canvas = $(root, '#world');
     this.stage = $(root, '.stage');
-    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed() });
+    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange } });
     this.renderer = new Renderer(this.canvas, this.registry, this.sim.grid.width, this.sim.grid.height);
     this.camera.setWorld(this.sim.grid.width, this.sim.grid.height);
     this.loop = new FixedStepLoop({
@@ -158,7 +164,8 @@ export class App {
 
   private frame(): void {
     let preview = this.preview;
-    if (preview.kind === 'none' && this.hoverCell && toolInfo(this.settings.tool).sized && ['brush', 'eraser', 'ignite'].includes(this.settings.tool)) {
+    this.applyHeating();
+    if (preview.kind === 'none' && this.hoverCell && toolInfo(this.settings.tool).sized && ['brush', 'eraser', 'heat', 'cool'].includes(this.settings.tool)) {
       preview = { kind: 'brush', x: this.hoverCell.x, y: this.hoverCell.y, diameter: this.settings.size };
     }
     if (preview.kind === 'none' && this.inspected) preview = { kind: 'marker', x: this.inspected.x, y: this.inspected.y };
@@ -204,9 +211,10 @@ export class App {
         this.sim.enqueue({ kind: 'checkpoint' });
         this.sim.enqueue({ kind: 'stroke', material: this.paintMaterial(), diameter: this.settings.size, x0: c.x, y0: c.y, x1: c.x, y1: c.y });
         break;
-      case 'ignite':
+      case 'heat':
+      case 'cool':
         this.sim.enqueue({ kind: 'checkpoint' });
-        this.sim.enqueue({ kind: 'ignite', diameter: this.settings.size, x0: c.x, y0: c.y, x1: c.x, y1: c.y });
+        this.heating = { sign: tool === 'heat' ? 1 : -1, from: c, to: c, last: performance.now() };
         break;
       case 'line':
       case 'rect':
@@ -230,8 +238,9 @@ export class App {
       case 'eraser':
         if (last) this.sim.enqueue({ kind: 'stroke', material: this.paintMaterial(), diameter: this.settings.size, x0: last.x, y0: last.y, x1: c.x, y1: c.y });
         break;
-      case 'ignite':
-        if (last) this.sim.enqueue({ kind: 'ignite', diameter: this.settings.size, x0: last.x, y0: last.y, x1: c.x, y1: c.y });
+      case 'heat':
+      case 'cool':
+        if (this.heating) this.heating.to = c;
         break;
       case 'line':
       case 'rect':
@@ -287,6 +296,8 @@ export class App {
           break;
       }
     }
+    if (this.heating) this.applyHeating();
+    this.heating = null;
     this.preview = { kind: 'none' };
     this.anchor = null;
     this.lastToolCell = null;
@@ -294,12 +305,25 @@ export class App {
 
   private toolCancel(): void {
     const tool = this.settings.tool;
-    if ((tool === 'brush' || tool === 'eraser' || tool === 'ignite') && performance.now() - this.strokeStartedAt < STROKE_REVERT_MS) {
+    if ((tool === 'brush' || tool === 'eraser' || tool === 'heat' || tool === 'cool') && performance.now() - this.strokeStartedAt < STROKE_REVERT_MS) {
       this.sim.enqueue({ kind: 'revert' });
     }
+    this.heating = null;
     this.preview = { kind: 'none' };
     this.anchor = null;
     this.lastToolCell = null;
+  }
+
+  /** Heizen/Kühlen wirkt, solange der Finger liegt: Temperaturänderung proportional zur Echtzeit. */
+  private applyHeating(): void {
+    const h = this.heating;
+    if (!h) return;
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - h.last) / 1000);
+    h.last = now;
+    if (dt <= 0) return;
+    this.sim.enqueue({ kind: 'heat', diameter: this.settings.size, x0: h.from.x, y0: h.from.y, x1: h.to.x, y1: h.to.y, deltaK: h.sign * HEAT_RATE_K_PER_S * dt });
+    h.from = h.to;
   }
 
   private toolHover(c: CellPoint | null): void {
@@ -357,7 +381,7 @@ export class App {
       if (!btn?.dataset.material) return;
       this.selectMaterial(btn.dataset.material);
       const t = this.settings.tool;
-      if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'ignite') this.selectTool(this.lastPaintTool);
+      if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool') this.selectTool(this.lastPaintTool);
     });
   }
 
@@ -373,6 +397,10 @@ export class App {
     $(this.root, '#btn-redo').addEventListener('click', () => this.sim.enqueue({ kind: 'redo' }));
     $(this.root, '#btn-fit').addEventListener('click', () => this.camera.fit());
     $(this.root, '#btn-balance').addEventListener('click', () => this.toggleSheet('#sheet-balance'));
+    $(this.root, '#btn-view').addEventListener('click', () => {
+      this.settings.viewMode = this.settings.viewMode === 'material' ? 'temperature' : 'material';
+      this.applySettingsToUi();
+    });
     $(this.root, '#btn-menu').addEventListener('click', () => this.openMenu());
     $(this.root, '#btn-palette').addEventListener('click', () => {
       this.settings.paletteOpen = !this.settings.paletteOpen;
@@ -411,6 +439,13 @@ export class App {
       file.value = '';
       if (f) void this.importFile(f);
     });
+    $<HTMLInputElement>(this.root, '#ambient').addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      this.settings.ambientExchange = on;
+      this.sim.enqueue({ kind: 'settings', ambientExchange: on });
+      this.applySettingsToUi();
+      this.toast(on ? 'Weltgrenzen tauschen Wärme mit 20 °C Umgebung' : 'Weltgrenzen wärmedicht (adiabat)');
+    });
     const sel = $<HTMLSelectElement>(this.root, '#new-size');
     sel.innerHTML = WORLD_PRESETS.map((p, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
   }
@@ -424,6 +459,9 @@ export class App {
         this.setPlaying(!this.loop.playing);
       } else if (e.key === '.') {
         this.singleStep();
+      } else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey) {
+        this.settings.viewMode = this.settings.viewMode === 'material' ? 'temperature' : 'material';
+        this.applySettingsToUi();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         this.sim.enqueue({ kind: e.shiftKey ? 'redo' : 'undo' });
@@ -449,7 +487,7 @@ export class App {
   }
 
   private selectTool(id: ToolId): void {
-    if (id !== 'pipette' && id !== 'hand') this.lastPaintTool = id === 'eraser' || id === 'ignite' ? this.lastPaintTool : id;
+    if (id !== 'pipette' && id !== 'hand') this.lastPaintTool = id === 'eraser' || id === 'heat' || id === 'cool' ? this.lastPaintTool : id;
     this.settings.tool = id;
     this.preview = { kind: 'none' };
     this.applySettingsToUi();
@@ -471,6 +509,7 @@ export class App {
 
   private async openMenu(): Promise<void> {
     this.toggleSheet('#sheet-menu');
+    $<HTMLInputElement>(this.root, '#ambient').checked = this.sim.settings.ambientExchange;
     const name = $<HTMLInputElement>(this.root, '#save-name');
     if (!name.value) name.value = `Welt ${new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`;
     $<HTMLInputElement>(this.root, '#new-seed').placeholder = 'zufällig';
@@ -502,7 +541,7 @@ export class App {
           const preset = WORLD_PRESETS[Number($<HTMLSelectElement>(this.root, '#new-size').value)] ?? WORLD_PRESETS[1];
           const seedText = $<HTMLInputElement>(this.root, '#new-seed').value.trim();
           const seed = seedText === '' ? randomSeed() : Number.parseInt(seedText, 10) >>> 0;
-          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry }));
+          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange } }));
           this.toast(`Leere Welt ${preset.width} × ${preset.height}, Seed ${seed}`);
           this.closeSheets();
           return;
@@ -638,6 +677,13 @@ export class App {
     this.root.classList.toggle('palette-closed', !s.paletteOpen);
     $(this.root, '#btn-palette').setAttribute('aria-pressed', String(s.paletteOpen));
     $(this.root, '.hint').textContent = info.hint;
+    this.renderer.viewMode = s.viewMode;
+    const view = $(this.root, '#btn-view');
+    const temp = s.viewMode === 'temperature';
+    view.setAttribute('aria-pressed', String(temp));
+    view.classList.toggle('active', temp);
+    $(this.root, '.legend').hidden = !temp;
+    this.dirty = true;
     saveSettings(s);
   }
 
@@ -676,14 +722,19 @@ export class App {
       <dl>
         <dt>Zelle</dt><dd>x ${c.x}, y ${c.y}</dd>
         <dt>Phase</dt><dd>${esc(PHASE_LABELS[m.phase] ?? m.phase)}</dd>
+        <dt>Temperatur</dt><dd>${formatNumber(round1(kelvinToCelsius(g.temperature[i]!)))} °C</dd>
+        ${phaseLine(this.registry, m.id, g.latent[i]!)}
+        <dt>Masse</dt><dd>${formatNumber(round3(g.mass[i]! * 1000))} g</dd>
         <dt>Dichte</dt><dd>${formatNumber(m.density)} kg/m³ <span class="tag">Modellwert</span></dd>
-        ${m.combustion ? `<dt>Zustand</dt><dd>${burning ? `brennt · noch ${g.aux[i]} Ticks` : 'brennbar, nicht entzündet'}</dd>` : ''}
+        <dt>c · λ</dt><dd>${formatNumber(m.heatCapacity)} J/(kg·K) · ${formatNumber(m.thermalConductivity)} W/(m·K) <span class="tag">Modellwert</span></dd>
+        ${m.combustion ? `<dt>Zustand</dt><dd>${burning ? `brennt · noch ${g.aux[i]} Ticks` : `brennbar ab ${formatNumber(round1(kelvinToCelsius(m.combustion.ignitionTemperatureK)))} °C mit Sauerstoff`}</dd>` : ''}
       </dl>
       <p>${esc(m.description)}</p>`;
   }
 
   private renderBalance(): void {
     const l = this.sim.ledger;
+    const t = this.sim.reactions;
     const rows = this.registry.materials
       .map((m) => {
         const id = m.id;
@@ -691,14 +742,36 @@ export class App {
         return `<tr><td><i style="background:rgb(${m.color.join(',')})"></i>${esc(m.name)}</td><td>${l.counts[id]}</td><td>${signed(l.external[id]!)}</td><td>${signed(l.reaction[id]!)}</td><td class="${diff === 0 ? 'ok' : 'bad'}">${diff}</td></tr>`;
       })
       .join('');
-    const fires = [...this.sim.reactions.ruleFires.entries()].map(([k, v]) => `<li><code>${esc(k)}</code> ${v}×</li>`).join('') || '<li>keine</li>';
+    const fires = [...t.ruleFires.entries()].map(([k, v]) => `<li><code>${esc(k)}</code> ${v}×</li>`).join('');
+    const eRes = l.energyResidual();
+    const eRel = l.energyResidualRelative();
+    const mRes = l.massResidual();
+    const eOk = Math.abs(eRel) < 1e-9;
+    const mOk = Math.abs(mRes) <= 1e-9 * Math.max(1, l.massNow);
     $(this.root, '#balance-body').innerHTML = `
       <p class="meta">Tick ${this.sim.tick} · Modellzeit ${this.sim.timeS.toFixed(1)} s (Δt = ${(MODEL.dtS * 1000).toFixed(1)} ms) · Seed ${this.sim.seed} · ${this.sim.grid.width} × ${this.sim.grid.height}</p>
-      <p class="meta">Bilanzgröße in M1: Zellanzahl. Bewegung tauscht nur Zellen. Es gilt Bestand = Start + Werkzeuge + Reaktionen.</p>
-      <table><thead><tr><th>Material</th><th>Bestand</th><th>Werkzeuge</th><th>Reaktionen</th><th>Abw.</th></tr></thead><tbody>${rows}</tbody></table>
-      <h4>Ausgelöste Reaktionen</h4><ul class="fires">${fires}</ul>
-      <p class="meta">Zündungen durch Werkzeug: ${l.externalIgnitions} · Entzündungen gesamt: ${this.sim.reactions.ignitions} · Ausgebrannt: ${this.sim.reactions.burnouts}</p>
-      <p class="meta warn">Energie wird in M1 noch nicht bilanziert (Wärmefeld folgt mit M2).</p>`;
+      <h4>Energie (Enthalpie des Rasters)</h4>
+      <table class="kv"><tbody>
+        <tr><td>Aktuell</td><td>${kJ(l.energyNow)}</td></tr>
+        <tr><td>Start</td><td>${kJ(l.energyInitial)}</td></tr>
+        <tr><td>Werkzeuge (Malen, Heizen, Kühlen)</td><td>${kJ(l.energyExternal, true)}</td></tr>
+        <tr><td>Verbrennung, in Zellen verblieben</td><td>${kJ(l.energyCombustion, true)}</td></tr>
+        <tr><td>Weltgrenzen (${this.sim.settings.ambientExchange ? 'offen, 20 °C' : 'adiabat'})</td><td>${kJ(l.energyBoundary, true)}</td></tr>
+        <tr><td>Abweichung</td><td class="${eOk ? 'ok' : 'bad'}">${eRes.toExponential(2)} J (${eRel.toExponential(1)})</td></tr>
+      </tbody></table>
+      <p class="meta">Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen.</p>
+      <h4>Masse</h4>
+      <table class="kv"><tbody>
+        <tr><td>Aktuell</td><td>${grams(l.massNow)}</td></tr>
+        <tr><td>Start · Werkzeuge</td><td>${grams(l.massInitial)} · ${grams(l.massExternal, true)}</td></tr>
+        <tr><td>Abweichung</td><td class="${mOk ? 'ok' : 'bad'}">${mRes.toExponential(2)} kg</td></tr>
+      </tbody></table>
+      <h4>Zellbestand</h4>
+      <p class="meta">Bestand = Start + Werkzeuge + Umwandlung (Phasenwechsel, Abbrand, Kontaktregeln). Bewegung tauscht nur Zellen.</p>
+      <table><thead><tr><th>Material</th><th>Bestand</th><th>Werkzeuge</th><th>Umwandlung</th><th>Abw.</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="meta">Phasenwechsel: ${t.phaseChanges} · Entzündungen: ${t.ignitions} · Erloschen: ${t.extinguished} · Ausgebrannt: ${t.burnouts}</p>
+      ${fires ? `<h4>Kontaktregeln</h4><ul class="fires">${fires}</ul>` : ''}
+      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), keine Konvektion als Wärmetransport, keine Strahlung, kein Druck. Siehe Dokumentation.</p>`;
   }
 
   private toast(msg: string, error = false): void {
@@ -725,6 +798,11 @@ export class App {
       playing: () => this.loop.playing,
       imbalance: () => this.sim.ledger.maxImbalance(),
       zoom: () => this.camera.zoom,
+      temperatureAt: (x: number, y: number) => this.sim.grid.temperature[this.sim.grid.index(x, y)] ?? NaN,
+      materialAt: (x: number, y: number) => this.registry.get(this.sim.grid.material[this.sim.grid.index(x, y)]!).key,
+      energyResidualRelative: () => this.sim.ledger.energyResidualRelative(),
+      energyExternal: () => this.sim.ledger.energyExternal,
+      viewMode: () => this.renderer.viewMode,
     };
     (window as unknown as { __physicsFoundry: typeof hook }).__physicsFoundry = hook;
   }
@@ -736,6 +814,34 @@ function formatSpeed(v: number): string {
 
 function formatNumber(v: number): string {
   return v.toLocaleString('de-DE', { maximumFractionDigits: 3 });
+}
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
+function round3(v: number): number {
+  return Math.round(v * 1000) / 1000;
+}
+
+function kJ(j: number, sign = false): string {
+  const v = j / 1000;
+  const txt = v.toLocaleString('de-DE', { maximumFractionDigits: Math.abs(v) < 10 ? 3 : 1 });
+  return `${sign && v > 0 ? '+' : ''}${txt} kJ`;
+}
+
+function grams(kg: number, sign = false): string {
+  const v = kg * 1000;
+  return `${sign && v > 0 ? '+' : ''}${v.toLocaleString('de-DE', { maximumFractionDigits: 2 })} g`;
+}
+
+/** Fortschritt eines laufenden Phasenwechsels (latente Wärme auf dem Plateau). */
+function phaseLine(reg: ReturnType<typeof getDefaultRegistry>, id: number, latent: number): string {
+  if (latent <= 0) return '';
+  const L = reg.upL[id]!;
+  if (L <= 0) return '';
+  const to = reg.get(reg.upTo[id]!);
+  return `<dt>Phasenwechsel</dt><dd>${Math.min(100, Math.round((latent / L) * 100))} % → ${esc(to.name)}</dd>`;
 }
 
 function signed(v: number): string {
@@ -755,6 +861,8 @@ function loadSettings(): Settings {
       filled: p.filled === true,
       speedIndex: typeof p.speedIndex === 'number' && p.speedIndex >= 0 && p.speedIndex < SPEEDS.length ? p.speedIndex : DEFAULT_SETTINGS.speedIndex,
       paletteOpen: p.paletteOpen !== false,
+      viewMode: p.viewMode === 'temperature' ? 'temperature' : 'material',
+      ambientExchange: p.ambientExchange === true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -767,6 +875,19 @@ function saveSettings(s: Settings): void {
   } catch {
     /* privater Modus o. ä. */
   }
+}
+
+function legendHtml(): string {
+  const st = TEMPERATURE_STOPS;
+  const lo = st[0]![0];
+  const hi = st[st.length - 1]![0];
+  // Nichtlineare Skala: Positionen nach Rang der Stützstellen, gleichmäßig verteilt.
+  const grad = st.map(([, c], i) => `rgb(${c.join(',')}) ${((i / (st.length - 1)) * 100).toFixed(1)}%`).join(', ');
+  const shown = [0, 2, 3, 5, 6, st.length - 1];
+  const labels = shown
+    .map((i) => `<span style="left:${((i / (st.length - 1)) * 100).toFixed(1)}%">${st[i]![0]}${i === st.length - 1 ? '+' : ''}</span>`)
+    .join('');
+  return `<div class="legend-bar" style="background:linear-gradient(90deg, ${grad})" title="${lo} bis ${hi} °C"></div><div class="legend-labels">${labels}</div><div class="legend-unit">Temperatur in °C</div>`;
 }
 
 function layoutHtml(): string {
@@ -789,6 +910,8 @@ function layoutHtml(): string {
   <main class="stage">
     <canvas id="world" aria-label="Simulationswelt"></canvas>
     <div id="stats" class="stats" aria-live="off"></div>
+    <button id="btn-view" class="icon-btn" title="Ansicht: Material / Temperatur (T)" aria-label="Temperaturansicht" aria-pressed="false">${icon('thermo')}</button>
+    <div class="legend" hidden aria-label="Temperaturskala">${legendHtml()}</div>
     <aside class="inspector" hidden>
       <button id="inspector-close" class="icon-btn small" aria-label="Inspektor schließen">${icon('close')}</button>
       <div class="inspector-body"></div>
@@ -819,8 +942,11 @@ function layoutHtml(): string {
       <div class="row"><button data-action="export">Exportieren</button><button data-action="import">Importieren</button><button data-action="clear" class="danger">Welt leeren</button></div>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
       <p class="meta">Lokale Daten können vom Browser (insbesondere iOS) entfernt werden. Exportieren dient als Backup.</p>
+      <h4>Thermik</h4>
+      <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
+      <p class="meta">Aus: wärmedicht (adiabat), Energie bleibt im Raster. Gilt für diese Welt und als Voreinstellung für neue Welten. Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht.</p>
       <h4>Modellstand</h4>
-      <p class="meta">M1 Materialwelt: Bewegung, Dichte, qualitative Reaktionen. Noch nicht simuliert: Wärme, Druck, Elektrik, Mechanik, Fluidnetze, Logik.</p>
+      <p class="meta">M2 Thermodynamik: Enthalpie je Zelle, Wärmeleitung, Schmelzen/Erstarren/Sieden/Kondensieren mit latenter Wärme, Verbrennung über Zündtemperatur und Sauerstoffkontakt. Noch nicht simuliert: Druck, Konvektion als Wärmetransport, Strahlung, Elektrik, Mechanik, Fluidnetze, Logik.</p>
     </div>
   </section>
 

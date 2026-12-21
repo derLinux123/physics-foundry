@@ -4,9 +4,9 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 
 | Meilenstein | Status | Abnahme |
 |---|---|---|
-| M0 – Fundament | ✅ umgesetzt, wartet auf Abnahme | Zeichnen und Pausieren auf mobilem Viewport |
-| M1 – Materialwelt | ✅ umgesetzt, wartet auf Abnahme | Freies Zeichnen, Bewegung, reproduzierbare Interaktion |
-| M2 – Thermodynamik | ⏳ offen | Wärmefluss, reversible Phasenwechsel |
+| M0 – Fundament | ✅ abgenommen | Zeichnen und Pausieren auf mobilem Viewport |
+| M1 – Materialwelt | ✅ abgenommen | Freies Zeichnen, Bewegung, reproduzierbare Interaktion |
+| M2 – Thermodynamik | ✅ umgesetzt, wartet auf Abnahme | Wärmefluss, reversible Phasenwechsel |
 | M3 – Elektrik DC | ⏳ offen | prüfbare Serien-/Parallelschaltungen |
 | M4 – Mechanik | ⏳ offen | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz | ⏳ offen | Druckverlust, Flussrichtung, geschlossene Netze |
@@ -35,11 +35,25 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 
 Offen aus §3.2 (bewusst verschoben): Auswahl/Kopieren/Einfügen/Drehen/Spiegeln, Raster-Einrasten, Port-Markierungen – sinnvoll erst mit Bauteilen.
 
-## Nächster Meilenstein: M2 – Thermodynamik (Vorschlag)
+## M2 – Thermodynamik (umgesetzt)
 
-1. Enthalpiebasiertes Wärmefeld auf dem Raster, begrenzter Transfer je Schritt (kein Überschwingen), Umgebung als definierte Senke.
-2. Eis/Wasser/Dampf mit latenter Wärme (Phasenanteil), Lava erstarrt bei Abkühlung.
-3. Reaktionen an Wärme koppeln (Verbrennung setzt `chemicalEnergy` frei, Löschen verbraucht Verdampfungswärme).
-4. Heiz-/Kühlwerkzeug als bilanzierter externer Eingriff.
-5. Temperatur-Messansicht und Inspektorwerte; Energiebilanz (T03, T04, T19).
-6. Profiling auf echtem iPhone; ggf. Simulation in Web Worker.
+- Enthalpie je Zelle (Temperatur + latente Wärme auf dem Plateau) und Massenfeld je Zelle (Float64).
+- Wärmeleitung zwischen orthogonalen Nachbarn mit paarweisem Leitwert, Begrenzung je Paar (kein Überschwingen, Maximumprinzip getestet), Modellbeschleunigung ×200.
+- Weltgrenzen wahlweise adiabat (Standard) oder mit 20 °C Umgebung gekoppelt, separat bilanziert.
+- Datengetriebene, beidseitig gespiegelte Phasenwechsel mit latenter Wärme: Eis ↔ Wasser ↔ Dampf, Stein ↔ Lava. Energieerhaltend über Enthalpie-Offsets.
+- Verbrennung thermisch: Zündtemperatur + Kontakt zu Oxidationsmittel (Luft), Freisetzung von `chemicalEnergy` bis zur Flammentemperatur, Rest als Abgasverlust protokolliert; Ersticken und Auskühlen löschen.
+- Abschrecken von Lava, Löschen von Bränden und Entzünden durch Lava entstehen ohne Sonderregeln aus Wärme (M1-Kontaktregeln entfernt).
+- Neues Material Eis. Werkzeuge Heizen/Kühlen (gedrückt halten, ±300 K/s, als externe Energie gebucht); Zünden-Werkzeug entfällt.
+- Temperaturansicht mit Legende (Taste T), Glühen heißer Stoffe in der Materialansicht, Inspektor mit Temperatur, Phasenwechsel-Fortschritt, Masse und Stoffwerten.
+- Bilanzblatt: Energie (Start + Werkzeuge + Verbrennung + Grenzen, Abweichung), Masse, Zellbestand, Zähler.
+- Speicherformat v2 mit Migration von v1.
+
+Offen aus dem M2-Vorschlag: Profiling auf echtem iPhone (👤), ggf. Web Worker.
+
+## Nächster Meilenstein: M3 – Elektrik DC (Vorschlag)
+
+1. Leitende Materialien und Bauteile mit Ports (Batterie/Quelle, Widerstand, Lampe, Schalter, Kabel als Rasterleiter).
+2. Netzextraktion aus dem Raster (zusammenhängende Leiter → Knoten), Knotenpotentialverfahren, Warnstatus bei Nichtkonvergenz oder Kurzschluss.
+3. Joulesche Wärme fließt in das Wärmefeld (gemeinsame Energiebilanz).
+4. Messansicht Spannung/Strom/Leistung; Inspektorwerte für Bauteile.
+5. Tests T05–T08.

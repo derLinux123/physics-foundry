@@ -1,18 +1,37 @@
 /**
- * Materialbilanz. Es gilt für jedes Material m zu jeder Zeit:
- *   count[m] = initial[m] + external[m] + reaction[m]
- * Bewegung tauscht nur Zellen und taucht daher nicht auf. Eine Abweichung
- * ungleich null ist ein Fehler im Modell (siehe tests/conservation).
+ * Bilanzen der Welt.
  *
- * In M1 ist die Bilanzgröße die Zellanzahl (1 Zelle = 1 Volumeneinheit), keine Masse.
+ * Bestand (Zellen je Material), jederzeit exakt:
+ *   count[m] = initial[m] + external[m] + conversion[m]
+ *
+ * Masse in kg (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse):
+ *   M = M₀ + M_extern
+ *
+ * Energie (Enthalpie des Rasters) in J, bis auf Rundung:
+ *   E = E₀ + E_extern + E_Verbrennung + E_Rand
+ * E_Verbrennung ist der in den Zellen verbliebene Teil der freigesetzten chemischen
+ * Energie; der Rest (Abgasverlust) verlässt das Modell und wird nur protokolliert.
  */
 export class MaterialLedger {
   readonly initial: Int32Array;
   readonly external: Int32Array;
+  /** Umwandlungen: Phasenwechsel, Abbrand, Kontaktregeln. */
   readonly reaction: Int32Array;
   readonly counts: Int32Array;
-  /** Anzahl durch Werkzeuge entzündeter Zellen (externer Energieeingriff, qualitativ). */
-  externalIgnitions = 0;
+
+  energyInitial = 0;
+  energyExternal = 0;
+  energyCombustion = 0;
+  energyBoundary = 0;
+  energyNow = 0;
+  /** Freigesetzte chemische Energie gesamt (J). */
+  chemicalReleased = 0;
+  /** Davon als Abgas abgeführt (J). */
+  exhaustLoss = 0;
+
+  massInitial = 0;
+  massExternal = 0;
+  massNow = 0;
 
   constructor(materialCount: number) {
     this.initial = new Int32Array(materialCount);
@@ -26,16 +45,25 @@ export class MaterialLedger {
     for (let i = 0; i < material.length; i++) this.counts[material[i]!]!++;
   }
 
-  /** Setzt die Bilanz auf den aktuellen Bestand als neuen Ausgangspunkt zurück. */
-  resetBaseline(material: Uint8Array): void {
+  /** Setzt alle Bilanzen auf den aktuellen Bestand als neuen Ausgangspunkt zurück. */
+  resetBaseline(material: Uint8Array, energy: number, mass: number): void {
     this.recount(material);
     this.initial.set(this.counts);
     this.external.fill(0);
     this.reaction.fill(0);
-    this.externalIgnitions = 0;
+    this.energyInitial = energy;
+    this.energyNow = energy;
+    this.energyExternal = 0;
+    this.energyCombustion = 0;
+    this.energyBoundary = 0;
+    this.chemicalReleased = 0;
+    this.exhaustLoss = 0;
+    this.massInitial = mass;
+    this.massNow = mass;
+    this.massExternal = 0;
   }
 
-  /** Maximale absolute Abweichung über alle Materialien (sollte 0 sein). */
+  /** Maximale absolute Abweichung der Bestandsbilanz (muss 0 sein). */
   maxImbalance(): number {
     let worst = 0;
     for (let m = 0; m < this.counts.length; m++) {
@@ -43,5 +71,20 @@ export class MaterialLedger {
       if (diff > worst) worst = diff;
     }
     return worst;
+  }
+
+  /** Energieabweichung in J (Rundungsfehler; sollte nahe 0 sein). */
+  energyResidual(): number {
+    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary);
+  }
+
+  /** Relative Energieabweichung bezogen auf den größten Bilanzterm. */
+  energyResidualRelative(): number {
+    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary));
+    return Math.abs(this.energyResidual()) / scale;
+  }
+
+  massResidual(): number {
+    return this.massNow - (this.massInitial + this.massExternal);
   }
 }

@@ -39,18 +39,20 @@ Abhängigkeiten zeigen nur nach innen: `app → ui/input/render → engine ← c
 | `variant` | Uint8 | kosmetische Farbvariation, wandert mit | ja |
 | `moveStamp`, `reactStamp` | Uint32 | „in diesem Tick schon bewegt/reagiert“ | nein (abgeleitet) |
 
-Masse wird in M1 nicht pro Zelle gespeichert; die Bilanzgröße ist die Zellanzahl. Ein Massenfeld kommt, sobald Phasenwechsel/Wärme es erfordern (M2).
+Seit M2: `temperature` (Float64, K), `latent` (Float64, J auf dem Phasenplateau) und `mass` (Float64, kg) je Zelle; alle werden bei Bewegung mitgetauscht, in Undo-Snapshots und Spielständen gespeichert. Abgeleitete Stofftabellen (Wärmekapazität, Leitwerttabelle Material × Material, Enthalpie-Offsets, Übergänge) baut die Registry beim Start.
 
 ## Simulationsschritt
 
 `Simulation.step()` (`src/engine/core/simulation.ts`) – Bezug zu Bible §4.4:
 
-1. Ausstehende `WorldCommand`s anwenden (Malen, Füllen, Zünden, Undo …) – §4.4/1
+1. Ausstehende `WorldCommand`s anwenden (Malen, Füllen, Heizen/Kühlen, Einstellungen, Undo …) – §4.4/1
 2. Rasterbewegung: Schwerkraft, Dichte, Ränder – §4.4/2
-3. Kontaktreaktionen und Abbrand – §4.4/3 (qualitativ, ohne Energie)
-4. Bestand zählen, Bilanz fortschreiben – §4.4/8
+3. Kontaktreaktionen (datengetrieben, enthalpieerhaltend) – §4.4/3
+4. Verbrennung (`materials/combustion.ts`): Zünden, Freisetzung, Erlöschen, Ausbrennen – §4.4/3+6
+5. Wärmeleitung und Phasenwechsel (`thermal/conduction.ts`, `thermal/energy.ts`), optional Randaustausch – §4.4/6+7
+6. Bestand, Masse, Energie zählen; Bilanz fortschreiben – §4.4/8
 
-Stufen 4–7 der Bible (Signale, Netzkopplung, Energiebuchung, Phasenwechsel) folgen mit M2–M7.
+Stufen 4–5 der Bible (Signale, Netzkopplung) folgen mit M3–M7.
 
 ## Externe Eingriffe
 
@@ -62,7 +64,7 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Rendering und Schleife
 
-- Renderer schreibt 1 Pixel je Zelle in ein `ImageData` (Farbtabelle Material × Variante) und skaliert es ohne Glättung in den Canvas (DPR-korrekt). Overlay für Formvorschau.
+- Renderer schreibt 1 Pixel je Zelle in ein `ImageData` (Farbtabelle Material × Variante; Glühen ab 750 K; Temperaturansicht über Farbtabelle je Kelvin) und skaliert es ohne Glättung in den Canvas (DPR-korrekt). Overlay für Formvorschau.
 - `FixedStepLoop`: Akkumulator mit `MODEL.dtS = 1/30 s`. Geschwindigkeit 0,25×–4× ändert die Anzahl Ticks je Sekunde, nie die Schrittweite. Höchstens 8 Ticks pro Frame; Rückstand wird verworfen (Anzeige „überlastet“). Nach Tabwechsel kein Nachsimulieren.
 - Simulation läuft in M1 im Hauptthread (gemessen: < 5 ms/Tick bei 192×128 dicht gefüllt, Node/x86). Der Kern ist DOM-frei und damit ohne Umbau in einen Web Worker verschiebbar; das ist für nach M2 vorgesehen, falls Profiling auf dem iPhone es erfordert.
 
@@ -72,9 +74,9 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Speicherung
 
-`SaveFileV1` (JSON): Größe, Seed, Tick, RNG-Zustand, Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64, Bilanz und Reaktionsstatistik. Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperaturen (endlich, ≥ 0) und Dateigröße (≤ 32 MiB Zeichen). Undo-Historie wird nicht gespeichert.
+`SaveFileV2` (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler. Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
 
-IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo) in `localStorage`.
+IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo, Ansicht, Randaustausch für neue Welten) in `localStorage`.
 
 ## PWA
 
@@ -82,6 +84,6 @@ Manifest, eigene Pixel-Icons (`scripts/make-icons.mjs`), Service Worker aus `src
 
 ## Erweiterungspunkte für M2+
 
-- Wärmefeld: `temperature` ist bereits Teil des Zellzustands, wird mitbewegt und gespeichert.
+- Elektrik (M3): Joulesche Wärme über `addEnergy` in das Wärmefeld buchen, damit eine gemeinsame Energiebilanz entsteht.
 - Neue Stufen in `Simulation.step()` zwischen Reaktionen und Telemetrie.
 - Bauteile mit Ports (`PortKind`) als eigener Zustandsspeicher außerhalb des Rasters; Kopplung über eine zentrale Buchungsstufe (Bible §15 „Modulgrenzen“).
