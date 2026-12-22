@@ -295,4 +295,20 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     category: 'hidden',
     description: 'Zellen eines elektrischen Bauteils. Nimmt dessen Verlustwärme auf und leitet sie weiter.',
   },
+  {
+    // Homogenisierte Kabelzelle: Kupferader 1,5 mm² (1,5 % der Zellfläche) + PVC-Mantel (20 %) + Luft.
+    // ρ = 0,015·8960 + 0,2·1400 + Luft ≈ 415 kg/m³; c ≈ 800 J/(kg·K); λ längs ≈ 0,015·400 + 0,2·0,17 ≈ 6 W/(m·K).
+    key: 'cable',
+    name: 'Kabel',
+    phase: 'solid',
+    density: 415,
+    heatCapacity: 800,
+    thermalConductivity: 6,
+    electricalResistivity: 1.7e-8,
+    tags: ['solid', 'conductor'],
+    color: [214, 150, 70],
+    colorVariance: 4,
+    category: 'electric',
+    description: 'Isolierte Leitung (Kupferader 1,5 mm² im Kunststoffmantel, über die Zelle gemittelt). Elektrisch wie Kupfer, leitet aber kaum Wärme. Standard des Draht-Werkzeugs.',
+  },
 ];

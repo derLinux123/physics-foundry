@@ -89,9 +89,11 @@ interface Settings {
   ambientExchange: boolean;
   /** Draht-Werkzeug im Modus „Segment entfernen“. */
   wireErase: boolean;
+  /** Voreinstellung für neue Welten: Oberflächen geben Wärme an die Umgebung ab. */
+  surfaceCooling: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, surfaceCooling: true };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -141,7 +143,7 @@ export class App {
     root.innerHTML = layoutHtml();
     this.canvas = $(root, '#world');
     this.stage = $(root, '.stage');
-    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange } });
+    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling } });
     this.renderer = new Renderer(this.canvas, this.registry, this.sim.grid.width, this.sim.grid.height);
     this.camera.setWorld(this.sim.grid.width, this.sim.grid.height);
     this.loop = new FixedStepLoop({
@@ -453,10 +455,10 @@ export class App {
     this.sim.enqueue({ kind: 'stroke', material, diameter: 1, x0: corner.x, y0: corner.y, x1: b.x, y1: b.y });
   }
 
-  /** Leitermaterial des Draht-Werkzeugs: gewähltes Material, falls leitend, sonst Kupfer. */
+  /** Leitermaterial des Draht-Werkzeugs: gewähltes Material, falls leitend, sonst Kabel. */
   private wireMaterial(): string {
     const id = this.registry.id(this.settings.material);
-    return this.registry.conductor[id] === 1 ? this.settings.material : 'copper';
+    return this.registry.conductor[id] === 1 ? this.settings.material : 'cable';
   }
 
   private wirePlan(): { a: Snap; b: Snap; h: boolean; cells: [number, number][]; blocked: boolean } | null {
@@ -758,6 +760,13 @@ export class App {
       file.value = '';
       if (f) void this.importFile(f);
     });
+    $<HTMLInputElement>(this.root, '#surface').addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      this.settings.surfaceCooling = on;
+      this.sim.enqueue({ kind: 'settings', surfaceCooling: on });
+      this.applySettingsToUi();
+      this.toast(on ? 'Oberflächen geben Wärme an die Umgebung ab' : 'Keine Wärmeabgabe über Oberflächen');
+    });
     $<HTMLInputElement>(this.root, '#ambient').addEventListener('change', (e) => {
       const on = (e.target as HTMLInputElement).checked;
       this.settings.ambientExchange = on;
@@ -885,6 +894,7 @@ export class App {
   private async openMenu(): Promise<void> {
     this.toggleSheet('#sheet-menu');
     $<HTMLInputElement>(this.root, '#ambient').checked = this.sim.settings.ambientExchange;
+    $<HTMLInputElement>(this.root, '#surface').checked = this.sim.settings.surfaceCooling;
     const name = $<HTMLInputElement>(this.root, '#save-name');
     if (!name.value) name.value = `Welt ${new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`;
     $<HTMLInputElement>(this.root, '#new-seed').placeholder = 'zufällig';
@@ -1273,10 +1283,11 @@ export class App {
         <tr><td>Werkzeuge (Malen, Heizen, Kühlen)</td><td>${kJ(l.energyExternal, true)}</td></tr>
         <tr><td>Verbrennung, in Zellen verblieben</td><td>${kJ(l.energyCombustion, true)}</td></tr>
         <tr><td>Weltgrenzen (${this.sim.settings.ambientExchange ? 'offen, 20 °C' : 'adiabat'})</td><td>${kJ(l.energyBoundary, true)}</td></tr>
+        <tr><td>Oberflächen (${this.sim.settings.surfaceCooling ? 'kühlen an 20 °C' : 'aus'})</td><td>${kJ(l.energySurface, true)}</td></tr>
         <tr><td>Netzteile (extern)</td><td>${kJ(l.energySupply, true)}</td></tr>
         <tr><td>Abweichung</td><td class="${eOk ? 'ok' : 'bad'}">${eRes.toExponential(2)} J (${eRel.toExponential(1)})</td></tr>
       </tbody></table>
-      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Netzteile.</p>
+      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Oberflächen + Netzteile.</p>
       <h4>Elektrik</h4>
       <table class="kv"><tbody>
         <tr><td>Netzteile geben ab</td><td>${si(this.sim.electric.totals.supplyW)} W</td></tr>
@@ -1296,7 +1307,7 @@ export class App {
       <table><thead><tr><th>Material</th><th>Bestand</th><th>Werkzeuge</th><th>Umwandlung</th><th>Abw.</th></tr></thead><tbody>${rows}</tbody></table>
       <p class="meta">Phasenwechsel: ${t.phaseChanges} · Entzündungen: ${t.ignitions} · Erloschen: ${t.extinguished} · Ausgebrannt: ${t.burnouts}</p>
       ${fires ? `<h4>Kontaktregeln</h4><ul class="fires">${fires}</ul>` : ''}
-      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), keine Konvektion als Wärmetransport, keine Strahlung, kein Druck; Leitungen ohne Widerstand. Siehe Dokumentation.</p>`;
+      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), Oberflächenkühlung linear vereinfacht, keine Konvektion als Wärmetransport im Raster, kein Druck; Leitungen ohne Widerstand. Siehe Dokumentation.</p>`;
   }
 
   private toast(msg: string, error = false): void {
@@ -1417,6 +1428,7 @@ function loadSettings(): Settings {
       rot: p.rot === 1 || p.rot === 2 || p.rot === 3 ? p.rot : 0,
       ambientExchange: p.ambientExchange === true,
       wireErase: p.wireErase === true,
+      surfaceCooling: p.surfaceCooling !== false,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -1504,10 +1516,12 @@ function layoutHtml(): string {
       <input id="import-file" type="file" accept=".json,application/json" hidden>
       <p class="meta">Lokale Daten können vom Browser (insbesondere iOS) entfernt werden. Exportieren dient als Backup.</p>
       <h4>Thermik</h4>
+      <label class="check"><input id="surface" type="checkbox"> Oberflächen geben Wärme an 20 °C Umgebung ab</label>
+      <p class="meta">Vereinfachte Luftkühlung und Abstrahlung über Vorder- und Rückseite der Welt (Modellwert ${MODEL.surfaceHeatTransfer} W/(m²·K)). Warme Bauteile pendeln sich so bei einer festen Temperatur ein, statt immer heißer zu werden. Gase geben keine Oberflächenwärme ab. Bilanz: „Oberflächen“.</p>
       <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
-      <p class="meta">Aus: wärmedicht (adiabat), Energie bleibt im Raster. Gilt für diese Welt und als Voreinstellung für neue Welten. Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht.</p>
+      <p class="meta">Aus: wärmedicht (adiabat). Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht. Beide Optionen gelten für diese Welt und als Voreinstellung für neue Welten.</p>
       <h4>Modellstand</h4>
-      <p class="meta">M3 Elektrik (Gleichstrom): Leitungen aus Kupfer/Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung. Noch nicht simuliert: Mechanik, Motoren/Generatoren, Fluidnetze, Druck, Konvektion, Strahlung, Wechselstrom, Logik.</p>
+      <p class="meta">M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: Mechanik, Motoren/Generatoren, Fluidnetze, Druck, Konvektion als Luftströmung, Wechselstrom, Logik.</p>
     </div>
   </section>
 

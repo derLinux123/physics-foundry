@@ -25,9 +25,31 @@ export function buildConductanceTable(reg: MaterialRegistry): Float64Array {
   return t;
 }
 
+/**
+ * Leitwert je Zelle zur Umgebung in W/K über Vorder- und Rückseite der Scheibe
+ * (2 · Zellfläche · h). Gase erhalten 0: Sie geben Wärme nur über
+ * Wärmeleitung an Wände ab, damit warmes Gas (z. B. für spätere Gasmaschinen) nicht
+ * künstlich verschwindet.
+ */
+export function buildSurfaceTable(reg: MaterialRegistry): Float64Array {
+  const t = new Float64Array(reg.count);
+  const g = 2 * MODEL.cellSizeM * MODEL.cellSizeM * MODEL.surfaceHeatTransfer;
+  for (const m of reg.materials) t[m.id] = m.phase === 'gas' ? 0 : g;
+  return t;
+}
+
+export interface ConductionOptions {
+  /** Randzellen tauschen Wärme mit der Umgebung (Weltgrenzen). */
+  ambientExchange: boolean;
+  /** Oberflächen (Vorder-/Rückseite) nicht gasförmiger Zellen geben Wärme an die Umgebung ab. */
+  surface: Float64Array | null;
+}
+
 export interface ConductionResult {
   /** Über den Weltrand mit der Umgebung ausgetauschte Energie in J (positiv = in die Welt). */
   boundaryEnergy: number;
+  /** Über die Oberflächen mit der Umgebung ausgetauschte Energie in J (positiv = in die Welt). */
+  surfaceEnergy: number;
 }
 
 /**
@@ -37,16 +59,18 @@ export interface ConductionResult {
  * wird zwischen den Zellen exakt umgebucht.
  *
  * Optional tauschen Randzellen Wärme mit einer Umgebung fester Temperatur aus
- * (definierte Wärmesenke/-quelle, separat bilanziert).
+ * (definierte Wärmesenke/-quelle, separat bilanziert), und Oberflächen geben Wärme an
+ * die Umgebung ab (ebenfalls separat bilanziert).
  */
 export function stepConduction(
   g: WorldGrid,
   reg: MaterialRegistry,
   table: Float64Array,
   scratch: Float64Array,
-  ambientExchange: boolean,
+  opts: ConductionOptions,
   tally: ConversionTally,
 ): ConductionResult {
+  const ambientExchange = opts.ambientExchange;
   const W = g.width;
   const H = g.height;
   const n = reg.count;
@@ -107,6 +131,25 @@ export function stepConduction(
     }
   }
 
+  let surfaceTotal = 0;
+  const surf = opts.surface;
+  if (surf) {
+    const amb = MODEL.ambientK;
+    for (let i = 0; i < g.size; i++) {
+      const a = mat[i]!;
+      const s = surf[a]!;
+      if (s === 0) continue;
+      const dT = T[i]! - amb;
+      if (dT === 0) continue;
+      let q = s * dT * dt;
+      const cap = PAIR_LIMIT * M[i]! * c[a]! * Math.abs(dT);
+      if (q > cap) q = cap;
+      else if (q < -cap) q = -cap;
+      dE[i]! -= q;
+      surfaceTotal -= q;
+    }
+  }
+
   for (let i = 0; i < g.size; i++) {
     const e = dE[i]!;
     if (e !== 0) {
@@ -114,5 +157,5 @@ export function stepConduction(
       dE[i] = 0;
     }
   }
-  return { boundaryEnergy: boundary };
+  return { boundaryEnergy: boundary, surfaceEnergy: surfaceTotal };
 }

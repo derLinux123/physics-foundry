@@ -44,6 +44,8 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 
 **Leitung.** Für jedes Paar orthogonaler Nachbarn a, b: Leitwert G = K · d · 2λₐλ_b/(λₐ+λ_b) mit K = 200 (Modellbeschleunigung) und d = 1 cm. Fluss P = G · (Tₐ − T_b) · Δt, begrenzt auf 25 % der Energie, die beide Zellen auf ihre gemeinsame Mischtemperatur bringen würde. Alle Flüsse werden aus den Temperaturen zu Tickbeginn berechnet und dann gemeinsam gebucht (reihenfolgeunabhängig, kein Überschwingen).
 
+**Oberflächenkühlung.** In neuen Welten an (Weltmenü): jede nicht gasförmige Zelle verliert je Tick q = 2·d²·h·(T − T_U)·Δt mit h = MODEL.surfaceHeatTransfer = 200 W/(m²·K), T_U = 20 °C, begrenzt wie ein Paarfluss (Überschwingschutz). Gase: kein Oberflächenverlust. Summe als „Oberflächen“ gebucht. Ältere Spielstände ohne Angabe laden mit Kühlung.
+
 **Weltgrenzen.** Standard: adiabat. Optional (Weltmenü) tauschen Randzellen mit einer Umgebung von 20 °C, Leitwert 2·K·d·λ je freier Seite; die Summe wird als „Weltgrenzen“ gebucht.
 
 **Werkzeuge Heizen/Kühlen.** Solange gedrückt: ΔT = ±300 K/s × Echtzeit je betroffener Zelle (jede Zelle einmal je Ereignis), ΔE = m·c·ΔT, Temperatur begrenzt auf 5 K … 5000 K. Die tatsächliche Enthalpieänderung wird als externe Energie gebucht; ausgelöste Phasenwechsel als externe Umwandlung.

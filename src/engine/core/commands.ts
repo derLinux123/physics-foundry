@@ -18,7 +18,7 @@ export type WorldCommand =
   | { kind: 'fill'; material: string; x: number; y: number }
   /** Ändert die Temperatur aller berührten Zellen um deltaK (Energie m·c·ΔT, über Phasenwechsel hinweg). */
   | { kind: 'heat'; diameter: number; x0: number; y0: number; x1: number; y1: number; deltaK: number }
-  | { kind: 'settings'; ambientExchange: boolean }
+  | { kind: 'settings'; ambientExchange?: boolean; surfaceCooling?: boolean }
   /** Bauteil mit Mittelzelle (x, y) platzieren; ersetzt das Material der belegten Zellen. */
   | { kind: 'place-component'; key: string; x: number; y: number; rot: Rotation }
   | { kind: 'remove-component'; id: number }

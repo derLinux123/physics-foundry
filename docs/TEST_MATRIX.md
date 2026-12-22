@@ -34,6 +34,7 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | Speichern | `tests/unit/serialization.test.ts` | Rundreise (v2, Energie gleich), zukünftige Version, kaputtes JSON, falsche Größen, unbekannte Materialien, NaN/negative Masse, ungültige Bilanz, Migration v1→v2, Einstellungen |
 | Eingriffe | `tests/unit/serialization.test.ts` | Undo/Redo, Revert, Leeren/Füllen/Radieren gebucht, Eingriffe außerhalb ignoriert |
 | Bewegung | `tests/integration/movement.test.ts` | Feststoffe ortsfest, Erde steiler als Sand, Sand sinkt in Wasser, Wasser verteilt sich, Dampf steigt, Ränder geschlossen |
+| Kühlung | `tests/integration/cooling.test.ts` | Stein kühlt Richtung 20 °C mit Bilanz, Gase ohne Oberflächenverlust, Lampe/Schalter pendeln sich ein (ohne Kühlung weiter steigend), Kabel leitet Wärme < 10 % von Kupfer, Einstellung gespeichert und Altstände laden mit Kühlung |
 | Thermik | `tests/integration/thermal.test.ts` | Wasser↔Dampf reversibel, kein Flackern am Siedepunkt, Lava↔Stein, Kondensation am kalten Rand, adiabat vs. offen, Kühl-Untergrenze |
 | Verbrennung | `tests/integration/reactions.test.ts` | Lava in Wasser erstarrt (ohne Sonderregel), Holz zündet über Zündtemperatur und brennt ab, keine Selbstentzündung bei Raumtemperatur, kein Brand ohne Luft, Flammentemperatur begrenzt, Wasser erstickt/kühlt, Lava zündet über Wärmeleitung, brennendes Öl fließt |
 | Determinismus | `tests/integration/determinism.test.ts` | gleicher Seed → bitgleich; anderer Seed → anders |

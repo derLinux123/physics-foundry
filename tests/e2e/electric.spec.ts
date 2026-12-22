@@ -49,9 +49,9 @@ test.describe('M3.1 – Stromkreis bauen mit Draht-Werkzeug, verschieben, drehen
     await dragCells(page, [48, 40], [28, 44], touch); // erst nach unten (Bauteil im Weg), dann nach links
     await dragCells(page, [28, 44], [28, 41], touch); // rastet am Port (28, 40) ein
     await flushFrames(page);
-    expect(await hook<string>(page, 'materialAt', 48, 43)).toBe('copper');
-    expect(await hook<string>(page, 'materialAt', 47, 44)).toBe('copper');
-    expect(await hook<string>(page, 'materialAt', 28, 40)).toBe('copper');
+    expect(await hook<string>(page, 'materialAt', 48, 43)).toBe('cable');
+    expect(await hook<string>(page, 'materialAt', 47, 44)).toBe('cable');
+    expect(await hook<string>(page, 'materialAt', 28, 40)).toBe('cable');
     expect(await hook<string>(page, 'materialAt', 47, 41)).toBe('air'); // genau 1 Zelle breit
     const comps = await hook<Comp[]>(page, 'components');
     expect(comps.map((c) => c.key)).toEqual(['supply', 'switch', 'lamp']);

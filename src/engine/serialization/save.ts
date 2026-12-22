@@ -18,7 +18,8 @@ export interface SaveFileV3 {
   seed: number;
   tick: number;
   rngState: number[];
-  settings: { ambientExchange: boolean };
+  /** surfaceCooling ab 0.3.2 (fehlt in älteren Ständen → an). */
+  settings: { ambientExchange: boolean; surfaceCooling?: boolean };
   /** Material-Schlüssel je gespeicherter ID; erlaubt Umnummerierung bei Katalogänderungen. */
   materials: string[];
   /** Base64; temperature/latent/mass als Float64 (little endian). */
@@ -31,6 +32,8 @@ export interface SaveFileV3 {
     energyExternal: number;
     energyCombustion: number;
     energyBoundary: number;
+    /** ab 0.3.2, fehlt in älteren Ständen → 0 */
+    energySurface?: number;
     chemicalReleased: number;
     exhaustLoss: number;
     massInitial: number;
@@ -79,6 +82,7 @@ export function serializeWorld(sim: Simulation): SaveFileV3 {
       energyExternal: l.energyExternal,
       energyCombustion: l.energyCombustion,
       energyBoundary: l.energyBoundary,
+      energySurface: l.energySurface,
       chemicalReleased: l.chemicalReleased,
       exhaustLoss: l.exhaustLoss,
       massInitial: l.massInitial,
@@ -173,7 +177,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
   }
 
   const settings = isObject(data.settings) ? data.settings : {};
-  const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true } });
+  const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true, surfaceCooling: settings.surfaceCooling !== false } });
   sim.grid.restore({ material, temperature, latent, mass, flags, aux, variant });
   if (version >= 3) loadComponents(sim, data);
   else if (registry.has('housing')) {
@@ -212,6 +216,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
     l.energyExternal = num(ledger.energyExternal, 'energyExternal');
     l.energyCombustion = num(ledger.energyCombustion, 'energyCombustion');
     l.energyBoundary = num(ledger.energyBoundary, 'energyBoundary');
+    l.energySurface = ledger.energySurface === undefined ? 0 : num(ledger.energySurface, 'energySurface');
     l.chemicalReleased = num(ledger.chemicalReleased, 'chemicalReleased');
     l.exhaustLoss = num(ledger.exhaustLoss, 'exhaustLoss');
     l.massInitial = num(ledger.massInitial, 'massInitial');

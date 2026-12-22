@@ -18,9 +18,10 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 | 11 | `glass` | Glas | fest | 2500 | 840 | 1,0 | 1e12 | |
 | 12 | `metal` | Metall | fest | 7850 | 490 | 50 | 1,7e-7 | generischer Stahl, schmilzt noch nicht; **elektrischer Leiter** |
 | 13 | `ice` | Eis | fest | 917 | 2100 | 2,2 | 1e7 | gezeichnet −15 °C; > 0 °C → Wasser (334 kJ/kg) |
-| 14 | `copper` | Kupfer | fest | 8960 | 385 | 400 | 1,7e-8 | **elektrischer Leiter** (Leitung) |
+| 14 | `copper` | Kupfer | fest | 8960 | 385 | 400 | 1,7e-8 | **elektrischer Leiter** (massiv: Stromschiene, Kühlkörper) |
 | 15 | `insulator` | Isolierstoff | fest | 1400 | 1000 | 0,2 | 1e14 | trennt Leitungen |
 | 16 | `housing` | Bauteilgehäuse | fest | 1500 | 900 | 1,0 | 1e14 | nicht in der Palette; Zellen eines Bauteils, nehmen dessen Verlustwärme auf |
+| 17 | `cable` | Kabel | fest | 415 | 800 | 6 | 1,7e-8 | **elektrischer Leiter**; gemittelte Zelle aus Kupferader 1,5 mm² + Mantel, leitet kaum Wärme; Standard des Draht-Werkzeugs |
 
 Alle anderen Stoffe werden mit 20 °C gezeichnet. Phasenübergänge sind beidseitig gespiegelt hinterlegt (`transitions.above`/`below`); die Registry prüft Übereinstimmung von Temperatur, Ziel und latenter Wärme.
 

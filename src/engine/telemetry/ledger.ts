@@ -8,7 +8,7 @@
  *   M = M₀ + M_extern
  *
  * Energie in J (Enthalpie des Rasters + in Batterien gespeicherte Energie), bis auf Rundung:
- *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Netzteil
+ *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Oberfläche + E_Netzteil
  * E_Verbrennung ist der in den Zellen verbliebene Teil der freigesetzten chemischen
  * Energie; der Rest (Abgasverlust) verlässt das Modell und wird nur protokolliert.
  */
@@ -23,6 +23,8 @@ export class MaterialLedger {
   energyExternal = 0;
   energyCombustion = 0;
   energyBoundary = 0;
+  /** Über Oberflächen an die Umgebung abgegebene (negativ) bzw. aufgenommene Energie (J). */
+  energySurface = 0;
   /** Von externen Netzteilen gelieferte elektrische Energie (J). */
   energySupply = 0;
   /** Davon bzw. insgesamt in Batterien gespeichert (J, Teil von energyNow). */
@@ -62,6 +64,7 @@ export class MaterialLedger {
     this.energyExternal = 0;
     this.energyCombustion = 0;
     this.energyBoundary = 0;
+    this.energySurface = 0;
     this.energySupply = 0;
     this.electricHeat = 0;
     this.chemicalReleased = 0;
@@ -83,12 +86,12 @@ export class MaterialLedger {
 
   /** Energieabweichung in J (Rundungsfehler; sollte nahe 0 sein). */
   energyResidual(): number {
-    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySupply);
+    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySurface + this.energySupply);
   }
 
   /** Relative Energieabweichung bezogen auf den größten Bilanzterm. */
   energyResidualRelative(): number {
-    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySupply));
+    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySurface), Math.abs(this.energySupply));
     return Math.abs(this.energyResidual()) / scale;
   }
 

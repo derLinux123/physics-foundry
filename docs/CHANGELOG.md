@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.2] – 2026-12-22 – Oberflächenkühlung und Kabel (zur Abnahme mit M3/M3.1)
+
+### Hinzugefügt
+- Oberflächenkühlung: nicht gasförmige Zellen geben Wärme an eine 20-°C-Umgebung ab (vereinfachte Luftkühlung/Abstrahlung), eigene Bilanzzeile „Oberflächen“, Schalter im Weltmenü, in neuen Welten an.
+- Material „Kabel“ (isolierte Kupferader, leitet kaum Wärme); Standard des Draht-Werkzeugs.
+
+### Behoben
+- Bauteile wurden ohne eigenen Strom immer wärmer: Die Lampenwärme verteilte sich über massive Kupferleitungen und konnte die wärmedichte Welt nicht verlassen.
+
 ## [0.3.1] – 2026-12-21 – M3.1 Bauen und Lesbarkeit (zur Abnahme)
 
 ### Hinzugefügt

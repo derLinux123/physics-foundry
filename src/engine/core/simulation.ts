@@ -12,7 +12,7 @@ import { stepCombustion } from '../materials/combustion';
 import { stepContactReactions } from '../materials/reactions';
 import { MaterialRegistry } from '../materials/registry';
 import { MaterialLedger } from '../telemetry/ledger';
-import { buildConductanceTable, stepConduction } from '../thermal/conduction';
+import { buildConductanceTable, buildSurfaceTable, stepConduction } from '../thermal/conduction';
 import { addEnergy, cellEnergy, createTally, totalEnergy, totalMass, type ConversionTally } from '../thermal/energy';
 import type { WorldCommand } from './commands';
 import { History } from './history';
@@ -22,6 +22,8 @@ import { MODEL } from './units';
 export interface WorldSettings {
   /** Randzellen tauschen Wärme mit einer Umgebung von MODEL.ambientK aus (Standard: aus = adiabat). */
   ambientExchange: boolean;
+  /** Oberflächen geben Wärme an die Umgebung (MODEL.ambientK) ab (Standard im Kern: aus). */
+  surfaceCooling: boolean;
 }
 
 export interface SimulationOptions {
@@ -85,6 +87,7 @@ export class Simulation {
   tick = 0;
   private pending: WorldCommand[] = [];
   private readonly conductance: Float64Array;
+  private readonly surface: Float64Array;
   private readonly scratch: Float64Array;
 
   constructor(opts: SimulationOptions) {
@@ -96,10 +99,11 @@ export class Simulation {
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
     this.seed = opts.seed >>> 0;
     this.rng = new Rng(this.seed);
-    this.settings = { ambientExchange: opts.settings?.ambientExchange ?? false };
+    this.settings = { ambientExchange: opts.settings?.ambientExchange ?? false, surfaceCooling: opts.settings?.surfaceCooling ?? false };
     this.ledger = new MaterialLedger(this.registry.count);
     this.reactions = createTally(this.registry.count);
     this.conductance = buildConductanceTable(this.registry);
+    this.surface = buildSurfaceTable(this.registry);
     this.scratch = new Float64Array(this.grid.size);
     this.resetBalances();
   }
@@ -158,12 +162,13 @@ export class Simulation {
     stepContactReactions(g, reg, this.rng, this.tick, this.reactions);
     const comb = stepCombustion(g, reg, this.rng, this.reactions);
     this.stepElectric();
-    const cond = stepConduction(g, reg, this.conductance, this.scratch, this.settings.ambientExchange, this.reactions);
+    const cond = stepConduction(g, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null }, this.reactions);
     const l = this.ledger;
     l.chemicalReleased += comb.released;
     l.energyCombustion += comb.retained;
     l.exhaustLoss += comb.released - comb.retained;
     l.energyBoundary += cond.boundaryEnergy;
+    l.energySurface += cond.surfaceEnergy;
     const r = this.reactions.materialDelta;
     for (let m = 0; m < r.length; m++) l.reaction[m]! += r[m]! - before[m]!;
     this.tick++;
@@ -241,7 +246,8 @@ export class Simulation {
         return;
       }
       case 'settings':
-        this.settings.ambientExchange = c.ambientExchange;
+        if (c.ambientExchange !== undefined) this.settings.ambientExchange = c.ambientExchange;
+        if (c.surfaceCooling !== undefined) this.settings.surfaceCooling = c.surfaceCooling;
         return;
       case 'place-component':
         this.placeComponent(c.key, c.x, c.y, c.rot);

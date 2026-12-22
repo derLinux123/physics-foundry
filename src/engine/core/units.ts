@@ -20,6 +20,15 @@ export const MODEL = {
    * Spieltempo sichtbar (entspricht einer kleineren thermischen Längenskala).
    */
   thermalAcceleration: 200,
+  /**
+   * Effektiver Wärmeübergang der Oberflächen zur Umgebung in W/(m²·K) (Modellwert).
+   * Die Welt ist eine 1 Zelle dicke Scheibe; Vorder- und Rückseite jeder nicht gasförmigen
+   * Zelle geben Wärme linear an eine Umgebung von ambientK ab (freie Konvektion und
+   * Abstrahlung vereinfacht). Real wären 5–25 W/(m²·K); der höhere Wert gleicht die um
+   * thermalAcceleration beschleunigte Wärmeleitung teilweise aus, damit Bauteile nicht über
+   * Leitungen und Luft übermäßig Wärme austauschen. Gase geben keine Oberflächenwärme ab.
+   */
+  surfaceHeatTransfer: 200,
   /** Untere Temperaturgrenze des Modells in K (Kühlwerkzeug). */
   minTemperatureK: 5,
   /** Obere Temperaturgrenze des Modells in K (Heizwerkzeug). */
