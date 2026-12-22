@@ -10,9 +10,9 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | L2 | ~~Reaktionen qualitativ~~ | – | ✅ M2: Abschrecken, Löschen, Entzünden entstehen aus Wärme; Verbrennung setzt `chemicalEnergy` frei |
 | L3 | **Umwandlungen erben die Masse der Zelle.** 1 Holzzelle (0,6 g) wird zu 1 Rauch- oder Aschezelle mit 0,6 g. Die Bewegung nutzt die Materialdichte, nicht die Zellmasse. | Masse ist exakt erhalten, aber eine Rauchzelle trägt mehr Masse, als ihre Dichte nahelegt. | Gas-/Stoffmengenmodell (M8) |
 | L4 | **Sauerstoff wird nicht verbraucht.** Verbrennung braucht Kontakt zu einem Oxidationsmittel (Luft); ohne Luftkontakt erstickt sie. Die Luft selbst bleibt unverändert. | Ein geschlossener Behälter mit viel Luft brennt beliebig lange; Brand in Luftblase wird nicht durch O₂-Mangel begrenzt. | Gasmodell (M8) |
-| L5 | **Luft ist passiv und unbegrenzt verdrängbar**, kein Druck, kein Vakuum. | Kein Unterdruck, keine Strömung durch Luftbewegung. | Gas-/Druckmodell (M5/M8) |
+| L5 | **Luft ist passiv und unbegrenzt verdrängbar**, im Raster kein Druck, kein Vakuum. Druck gibt es nur in Rohren und Druckbehältern (F-Tabelle). | Räume wirken belüftet; Dampf in einem geschlossenen Kessel baut keinen Druck auf. | Dampfdruck in Räumen (M6/M8) |
 | L6 | **Bewegung ohne Trägheit**, höchstens eine Zelle pro Tick. | Fallen wirkt gleichförmig langsam. | evtl. Geschwindigkeitsfeld |
-| L7 | **Flüssigkeitsausbreitung** ohne Druckausgleich. | Kein U-Rohr-Ausgleich. | Fluidnetz M5 |
+| L7 | **Flüssigkeitsausbreitung** im Raster ohne Druckausgleich. | Ein gemaltes U-Rohr gleicht sich nicht aus; über Rohre verbundene Becken schon. | Rohre ✅ M5 |
 | L8 | **Rauch bleibt dauerhaft.** Dampf kondensiert jetzt unter 100 °C. | Rauch sammelt sich an der Decke. | offene Ränder/Abzug später |
 | L9 | **Auftrieb unabhängig von der Temperatur.** Gase steigen nach fester Materialdichte (Rauch 0,9, Dampf 0,6 kg/m³); heiße Luft steigt nicht. | Keine Konvektion als Wärmetransport; Wärme über Flammen breitet sich nur durch Leitung aus. | Temperaturabhängige Dichte/Konvektion nach Profiling |
 | L10 | **Feste Körper sind starr und ortsfest**, inkl. Eis (schwimmt nicht). | – | Mechanik-Erweiterungen (M8) |
@@ -33,7 +33,8 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | T8 | **Verbrennung vereinfacht:** feste Brenndauer je Zelle, Energiefreisetzung gleichmäßig pro Tick; die Zelle nimmt höchstens bis zur Flammentemperatur auf, der Rest gilt als **Abgasverlust** (verlässt das Modell, protokolliert). Brennstoff bleibt beim Erlöschen erhalten (Wiederzündung möglich). Erlöschen mit 50 K Hysterese unter der Zündtemperatur. | Brennwerte (Holz 16 MJ/kg, Öl 42 MJ/kg) sind Modellwerte; Flammen sind kein eigenes Gas. |
 | T9 | **Weltgrenzen standardmäßig adiabat.** Optional Wärmeaustausch mit einer Umgebung von 20 °C über die Randzellen (als „Weltgrenzen“ gebucht). | Ohne Rand kühlt eine Welt nie ab; mit Rand kühlt sie nur über die Ränder. |
 | T10 | **Temperaturgrenzen 5 K … 5000 K** für Werkzeuge (Heizen/Kühlen kappt dort, gebucht wird nur die tatsächlich zugeführte Energie). | Keine Plasma-/Tieftemperaturphysik. |
-| T12 | **Oberflächenkühlung (Standard in neuen Welten):** Jede nicht gasförmige Zelle gibt über Vorder- und Rückseite der 1 cm dicken Weltscheibe linear Wärme an 20 °C ab, q = 2·A·h·(T − 20 °C) mit h = 200 W/(m²·K) (Modellwert; real 5–25, erhöht als Ausgleich zur ×200 beschleunigten Wärmeleitung). Keine T⁴-Abstrahlung, kein Materialeinfluss. Gase sind ausgenommen, damit warmes Gas nur über Wände abkühlt. Als „Oberflächen“ gebucht, abschaltbar im Weltmenü. | Dauerverbraucher (Lampe, Heizelement) pendeln sich bei einer festen Temperatur ein. Gemessen mit Kabel nach 15 min Modellzeit: Heizelement 100 W frei in Luft ≈ 200 °C; im 19×8-Wasserbecken erwärmen 100 W auf ≈ 36 °C, 300 W auf ≈ 68 °C; 1 kW erzeugt Dampf, das Heizelement überhitzt dabei aber nach einigen Minuten. |
+| T12 | **Oberflächenkühlung (Standard in neuen Welten):** Jede nicht gasförmige Zelle gibt über Vorder- und Rückseite der 1 cm dicken Weltscheibe linear Wärme an 20 °C ab, q = 2·A·h·(T − 20 °C) mit h = 200 W/(m²·K) (Modellwert; real 5–25, erhöht als Ausgleich zur ×200 beschleunigten Wärmeleitung). Keine T⁴-Abstrahlung, kein Materialeinfluss. Gase sind ausgenommen, damit warmes Gas nur über Wände abkühlt. Als „Oberflächen“ gebucht, abschaltbar im Weltmenü. | Dauerverbraucher (Lampe, Heizelement) pendeln sich bei einer festen Temperatur ein. Gemessen (0.5.0, Kabel, 15 min Modellzeit): Heizelement 100 W frei in Luft ≈ 200 °C; im 19×8-Wasserbecken erwärmen 100 W das Wasser im Mittel auf ≈ 33 °C, 300 W auf ≈ 56 °C; mit 1 kW verdampft es großenteils, danach überhitzt das Heizelement (nach ≈ 6 min). |
+| T15 | **Technik und Material** tauschen Wärme über 4 Zellflächen (`MODEL.contactFaces`): Technik gilt als umschlossen. Vor Luft gibt sie zusätzlich Oberflächenwärme ab. | Heizstäbe im Wasser werden gut gekühlt. |
 | T13 | **Kabel** ist eine über die Zelle gemittelte Kupferader 1,5 mm² mit Mantel (λ = 6 W/(m·K), isotrop). Massives Kupfer (λ = 400) bleibt für Stromschienen und Kühlkörper. | Wärme läuft entlang von Kabeln trotzdem schneller als real (×200), aber kaum noch von Bauteil zu Bauteil. |
 | T11 | **Glühfarbe und Temperaturansicht** sind Darstellung (Farbskala), keine Strahlungsberechnung. | – |
 | T14 | Undo stellt auch das Wärmefeld wieder her; die Differenz wird als externer Eingriff gebucht. | – |
@@ -42,9 +43,9 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 
 | # | Vereinfachung | Folge |
 |---|---|---|
-| E1 | **Leitungen sind ideal.** Zusammenhängende Kupfer-/Metallzellen bilden einen Knoten ohne Widerstand; der spezifische Widerstand im Katalog wird nicht verwendet. | Kein Spannungsabfall und keine Erwärmung in Leitungen; ein Kurzschluss über Draht belastet nur Quellen und Bauteile. |
-| E2 | **Nur Materialien mit Tag `conductor` leiten** (Kupfer, Metall). Wasser, Erde, Lava usw. sind elektrisch isolierend. | Kein Strom durch Wasser, kein Stromschlag. |
-| E3 | **Bauteile sind feste 3×1-Körper** (Masse 1×1) mit Ports an den Enden, die nur in Achsrichtung verbinden. Bauteile bewegen sich nicht, schmelzen nicht und werden von Werkzeugen nicht übermalt; der Radierer entfernt sie ganz. | Kein Fallen oder Mitreißen von Bauteilen. |
+| E1 | **Leitungen sind ideal.** Zusammenhängende Leiterzellen der Elektrik-Ebene bilden einen Knoten ohne Widerstand; der spezifische Widerstand im Katalog wird nicht verwendet. | Kein Spannungsabfall und keine Erwärmung in Leitungen; ein Kurzschluss über Draht belastet nur Quellen und Bauteile. |
+| E2 | **Strom fließt nur in der Elektrik-Ebene** (Kabel, Kupfer, Metall). Kupfer oder Metall im Vordergrund leitet nur Wärme. Wasser, Erde, Lava usw. sind elektrisch isolierend. | Kein Strom durch Wasser, kein Stromschlag. |
+| E3 | **Bauteile sind feste 3×1-Körper** (Masse 1×1) mit Ports an den Enden, die nur in Achsrichtung verbinden. Bauteile bewegen sich nicht, schmelzen nicht und liegen hinter dem Material; der Radierer in Stellung „Technik“ entfernt sie ganz. | Kein Fallen oder Mitreißen von Bauteilen; Wasser und Sand fallen an ihnen vorbei. |
 | E4 | **Konstante Kennlinien:** Lampe und Heizelement sind konstante Widerstände R = Uₙ²/Pₙ (kein Kaltwiderstand der Glühwendel). Licht wird vollständig im Lampengehäuse zu Wärme (und über die Oberflächenkühlung abgegeben). | Lampenhelligkeit ist P/Pₙ, keine Strahlung. |
 | E5 | **Batterie:** konstante Leerlaufspannung bis leer, fester Innenwiderstand, keine Selbstentladung, keine Temperaturabhängigkeit. Laden über Vollladung hinaus wird im Gehäuse zu Wärme. Eine Restladung kleiner als die Entnahme eines Ticks bleibt ungenutzt. | Spannung bricht am Ende abrupt ein. |
 | E6 | **Netzteil ideal** (kein Innenwiderstand) mit Konstantstrom-Betrieb oberhalb der Strombegrenzung. Kurzgeschlossene oder parallel geschaltete ideale Quellen ergeben ein singuläres Gleichungssystem → Warnstatus, keine Werte, keine Energie. | Parallele Netzteile gleicher Spannung sind nicht erlaubt; Batterien (mit Innenwiderstand) schon. |
@@ -53,7 +54,7 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | E9 | **Übertemperatur** (Gehäuse über Grenzwert, z. B. Netzteil 127 °C, Widerstand 327 °C) zerstört ein Bauteil dauerhaft (offen). Sehr große Leistungen können eine Gehäusezelle in einem Tick weit über 5000 K erhitzen, bevor das Bauteil öffnet. | Energie bleibt korrekt gebucht; Temperaturen sind dann unrealistisch. |
 | E10 | **Alle Massepunkte sind verbunden** (gemeinsamer Bezug). Potentiale werden nur in Netzinseln mit Masse angezeigt; Spannungen an Bauteilen gelten immer. | – |
 | E12 | **Ströme in Leitungen** sind nur anzeigbar, wo sie eindeutig aus den Bauteilströmen folgen (baumförmiges Leitungsstück, höchstens eine Masse daran). In Maschen ist die Aufteilung bei idealen Leitern unbestimmt; dort werden keine Strompunkte gezeigt. Das Tempo der Punkte ist logarithmisch und nur qualitativ. | Anzeige, keine Physik. |
-| E13 | **Verschieben/Drehen** ist ein externer Eingriff: alte Gehäusezellen werden Luft, neue Zellen werden ersetzt (Material dort geht wie beim Malen verloren), die Gehäusetemperatur wird mitgenommen. Nachgezogene Leitungen sind einfache L-Wege und können andere Leitungen berühren (Vorschau zeigt sie). | Alles als „Werkzeuge“ gebucht. |
+| E13 | **Verschieben/Drehen** ist ein externer Eingriff: Gehäusezellen werden versetzt, das Material davor bleibt, die Gehäusetemperatur wird mitgenommen. Nachgezogene Leitungen sind einfache L-Wege und können andere Leitungen berühren (Vorschau zeigt sie). | Alles als „Werkzeuge“ gebucht. |
 | E11 | **Quasistatisch:** Das Netz wird jeden Tick als Gleichstromnetz gelöst; keine Kapazitäten, Induktivitäten, Ein-/Ausschaltvorgänge, kein Wechselstrom. | Schaltvorgänge wirken sofort. |
 
 ## M4 – Mechanik
@@ -70,6 +71,24 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | W8 | **Verbinden verschieden schneller Wellen** ist ein unelastischer Stoß: Drehimpuls bleibt erhalten, die Energiedifferenz wird Wärme. | – |
 | W9 | Ist das gekoppelte Netz unlösbar (z. B. kurzgeschlossene ideale Quelle an derselben Maschine), behält die Welle ihre Drehzahl. | Warnstatus, keine erfundenen Werte. |
 | W10 | **Darstellung in Zeitlupe:** Rillen und Drehmarken laufen logarithmisch zur Drehzahl um. | Die echte Drehzahl steht in Inspektor und Mechanikansicht. |
+
+## M5 – Fluidnetz und Ebenen
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| F1 | **Rohrinhalt ist inkompressibel**, auch Gas und Dampf. Elastisch sind nur Druckbehälter. | Keine Druckstöße; Dampf im Rohr dehnt sich nicht aus und treibt nichts an (M6). |
+| F2 | **Ein Paket je Rohrzelle** (1 cm³). Flüsse werden angesammelt, bis ein ganzes Paket weiterrückt; an Abzweigungen nimmt es den Weg mit dem größten Anteil. | Stoffe mischen sich im Rohr nicht; kleine Flüsse sind ruckweise sichtbar. |
+| F3 | **Strömungswiderstand ist ein Modellwert:** R = 1e6 Pa·s/m³ je Zelle · Zähigkeit · (1 + q/1,8 l/min). Gemeinsam für alle Rohre, kein Durchmesser. | Druckverlust steigt mit Länge und überproportional mit dem Durchfluss, ist aber nicht zur Auslegung geeignet. |
+| F4 | **Räume gelten als belüftet.** Vor Rohrenden zählt nur das Gewicht der Flüssigkeit darüber. Umgebungsluft strömt nach oder weicht aus und wird als „Umgebungsluft“ gebucht. Findet ausströmender Stoff keinen Platz, sperrt die Öffnung. | Kein Vakuum in Behältern, kein Heberabriss durch Unterdruck. |
+| F5 | **Unterdruck ist nicht begrenzt** (keine Kavitation, Saughöhe über 10 m möglich). | Pumpen saugen beliebig hoch an. |
+| F6 | **Rohre und Behälter platzen nicht.** Überdruckventile begrenzen Druck, sind aber nicht nötig. | – |
+| F7 | **Keine Lageenergie im Raster.** Arbeit der Schwerkraft am Rohrinhalt steht als eigene Bilanzzeile. | Bilanz bleibt geschlossen, Fallhöhe im Raster liefert keine Energie. |
+| F8 | **Kein Auftrieb durch Temperatur** (Dichte je Stoff konstant). | Kein Thermosiphon; Kreisläufe brauchen eine Pumpe. |
+| F9 | **Pumpe:** Verdrängerpumpe mit Leckage proportional zum Druck, Lagerreibung 0,002 N·m. Max. Druck bezieht sich auf 1500 U/min. | Strömungsleistungen sind im Zentimetermaßstab klein (oft unter 5 W). |
+| F10 | **Druckbehälter:** isothermes Gaspolster, Vordruck = Umgebung, Inhalt wärmegedämmt; der schwerste Stoff fließt zuerst ab. | Gespeicherter Inhalt behält seine Temperatur. |
+| F11 | **Durchführungen sind dicht.** Kabel, Wellen und Rohre gehen durch Wände, ohne ein Loch zu machen. Leitungen kreuzen Rohre und Wellen frei; Wellen und Rohre teilen sich eine Ebene und kreuzen einander nicht. | – |
+| F12 | **Druck ohne Bezug:** In einem geschlossenen Kreis ohne Öffnung oder Druckbehälter ist nur die Druckdifferenz bestimmt; die Anzeige zeigt „—“. | Keine erfundenen Werte. |
+| F13 | **Flächig gezeichnete Rohrblöcke** (nur über Dateien möglich, die Oberfläche zeichnet eine Zelle breit) kosten viel Rechenzeit: 40 × 40 Zellen ≈ 27 ms/Tick. | Übliche Netze: 1400 Rohrzellen ≈ 2 ms/Tick. |
 
 ## Bedienung / Plattform
 

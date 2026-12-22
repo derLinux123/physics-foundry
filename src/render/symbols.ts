@@ -133,6 +133,45 @@ export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolL
         { d: CIRCLE, w: 1 },
         { d: 'M12 3.3L18 6.7M12 6.7L18 3.3M15 1.8V8.2', w: 0.8, role: 'accent' },
       ];
+    case 'pump':
+      return [
+        { d: 'M0 5H10.5M19.5 5H30', w: 2.2 },
+        { d: 'M15 -0.2V0.8M15 9.2V10.2', w: 2.2 },
+        { d: CIRCLE, w: 1 },
+        { d: 'M13 1.8L19 5L13 8.2Z', w: 0, fill: true, role: 'accent' },
+      ];
+    case 'valve':
+      return [
+        { d: 'M0 5H10M20 5H30', w: 2.2 },
+        { d: 'M10 1.8L20 8.2V1.8L10 8.2Z', w: 1 },
+        { d: s.closed ? 'M15 5V0.4M12.8 0.4H17.2' : 'M15 1.2V8.8', w: s.closed ? 0.9 : 1.6, role: 'accent' },
+      ];
+    case 'checkvalve':
+      return [
+        { d: 'M0 5H11M19 5H30', w: 2.2 },
+        { d: 'M11.5 1.6L18.5 5L11.5 8.4Z', w: 0, fill: true, role: 'accent' },
+        { d: 'M19 1.4V8.6', w: 1.2 },
+      ];
+    case 'relief':
+      return [
+        { d: 'M0 5H11M19 5H30', w: 2.2 },
+        { d: 'M11.5 2.4L18.5 5.6L11.5 8.8Z', w: 0, fill: true, role: 'accent' },
+        { d: 'M19 2.4V8.8', w: 1.2 },
+        { d: 'M13 1.6L14 0L15 1.6L16 0L17 1.6', w: 0.7 },
+      ];
+    case 'tank':
+      return [
+        { d: 'M0 7.4H6M24 7.4H30', w: 2.2 },
+        { d: 'M8 0.6H22A2 2 0 0 1 24 2.6V7.4A2 2 0 0 1 22 9.4H8A2 2 0 0 1 6 7.4V2.6A2 2 0 0 1 8 0.6Z', w: 1 },
+        { d: 'M6 5Q10.5 3.4 15 5T24 5', w: 0.8, role: 'accent' },
+      ];
+    case 'pipegauge':
+      return [
+        { d: 'M0 5H10.5M19.5 5H30', w: 2.2 },
+        { d: CIRCLE, w: 1 },
+        { d: 'M15 5L17.6 2.8', w: 0.9, role: 'accent' },
+        { d: 'M12.4 7H17.6', w: 0.6 },
+      ];
     case 'ground':
       return [
         { d: 'M5 0.5V4.5', w: 1 },

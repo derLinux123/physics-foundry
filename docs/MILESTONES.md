@@ -9,8 +9,8 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M2 – Thermodynamik | ✅ abgenommen | Wärmefluss, reversible Phasenwechsel |
 | M3 – Elektrik DC | ✅ abgenommen | prüfbare Serien-/Parallelschaltungen |
 | M3.1 – Bauen und Lesbarkeit | ✅ abgenommen (mit Oberflächenkühlung 0.3.2) | Stromkreise auf dem Handy sauber bauen und lesen |
-| M4 – Mechanik | ✅ umgesetzt, wartet auf Abnahme | Laständerung wirkt auf Antrieb, Energie bilanziert |
-| M5 – Fluidnetz | ⏳ offen | Druckverlust, Flussrichtung, geschlossene Netze |
+| M4 – Mechanik | ✅ abgenommen | Laständerung wirkt auf Antrieb, Energie bilanziert |
+| M5 – Fluidnetz (mit Technik-Ebenen) | ✅ umgesetzt, wartet auf Abnahme | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ⏳ offen | eigenes Modellkraftwerk baubar |
 | M7 – Automation | ⏳ offen | Regelkreise reagieren auf berechnete Zustände |
 | M8 – Ausbau | ⏳ offen | neue Komponenten fügen sich in bestehende Gesetze |
@@ -78,4 +78,16 @@ Zwischenrunde nach Nutzerrückmeldung zu M3 („Pixelbrei“, Bauteile kaum unte
 4. **Anzeige:** Mechanikansicht mit Drehzahlen, drehende Wellen in Zeitlupe, Inspektor mit Drehzahl, Moment, Leistung.
 5. **Abnahme:** T09 und T10 automatisiert. Turbinen und Wasserräder (Bible §7.1) folgen mit Fluidnetz und Kopplung (M5/M6).
 
-## Nächster Meilenstein: M5 – Fluidnetz (nach Abnahme von M4)
+## M5 – Fluidnetz und Technik-Ebenen (umgesetzt)
+
+Die Ebenen kamen auf Nutzerwunsch dazu: Leitungen ersetzten bisher die Pixel, durch die sie liefen.
+
+1. **Ebenen:** Vorn das Material, dahinter Elektrik sowie Wellen und Rohre; Bauteile belegen beide Technik-Ebenen. Kein Umschalten nötig: Jedes Material kennt seine Ebene.
+2. **Erkennbarkeit:** Technik schimmert durch Flüssigkeiten, schwach durch feste Stoffe, beim Bauen deutlich. Anschlüsse und Messwerte liegen immer oben.
+3. **Rohre:** Jede Rohrzelle enthält genau ein Stoffpaket; Phasenwechsel im Rohr folgen den normalen Wärmeregeln (gefrorenes Wasser verstopft).
+4. **Bauteile:** Pumpe, Ventil, Rückschlagventil, Überdruckventil, Druckbehälter, Druck-/Durchflussmesser.
+5. **Abnahme:** T11 und T12 automatisiert, dazu geschlossener Kreislauf, Druckverlust, Flussrichtung und 25 Zufallsnetze mit geschlossener Bilanz.
+
+Offen: Turbinen, Wärmetauscher und Dampfdruck in Räumen (M6).
+
+## Nächster Meilenstein: M6 – Integrierte Anlagen (nach Abnahme von M5)

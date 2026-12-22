@@ -49,10 +49,10 @@ test.describe('M3.1 – Stromkreis bauen mit Draht-Werkzeug, verschieben, drehen
     await dragCells(page, [48, 40], [28, 44], touch); // erst nach unten (Bauteil im Weg), dann nach links
     await dragCells(page, [28, 44], [28, 41], touch); // rastet am Port (28, 40) ein
     await flushFrames(page);
-    expect(await hook<string>(page, 'materialAt', 48, 43)).toBe('cable');
-    expect(await hook<string>(page, 'materialAt', 47, 44)).toBe('cable');
-    expect(await hook<string>(page, 'materialAt', 28, 40)).toBe('cable');
-    expect(await hook<string>(page, 'materialAt', 47, 41)).toBe('air'); // genau 1 Zelle breit
+    expect(await hook<string>(page, 'materialAt', 48, 43, 'el')).toBe('cable');
+    expect(await hook<string>(page, 'materialAt', 47, 44, 'el')).toBe('cable');
+    expect(await hook<string>(page, 'materialAt', 28, 40, 'el')).toBe('cable');
+    expect(await hook<string>(page, 'materialAt', 47, 41, 'el')).toBe('air'); // genau 1 Zelle breit
     const comps = await hook<Comp[]>(page, 'components');
     expect(comps.map((c) => c.key)).toEqual(['supply', 'switch', 'lamp']);
     const [, sw, lamp] = comps.map((c) => c.id);
@@ -94,7 +94,7 @@ test.describe('M3.1 – Stromkreis bauen mit Draht-Werkzeug, verschieben, drehen
     await select(page, '#btn-wire-erase');
     await tapCell(page, 34, 40, touch);
     await flushFrames(page);
-    expect(await hook<string>(page, 'materialAt', 34, 40)).toBe('air');
+    expect(await hook<string>(page, 'materialAt', 34, 40, 'el')).toBe('air');
     expect((await hook<Res>(page, 'componentResult', lamp!)).i).toBe(0);
     await page.locator('#btn-undo').click();
     await flushFrames(page);

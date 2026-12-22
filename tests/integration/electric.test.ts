@@ -134,9 +134,9 @@ describe('Grenzfälle und Schutz', () => {
     const bat = place(sim, 'battery', 6, 10, 0, { internalResistance: 0.1 });
     wire(sim, [8, 10], [8, 6], [4, 6], [4, 10]);
     close(result(sim, bat).i, 120, 1e-9);
-    const t0 = sim.grid.temperature[sim.grid.index(6, 10)]!;
+    const t0 = sim.el.temperature[sim.grid.index(6, 10)]!;
     sim.run(5);
-    expect(sim.grid.temperature[sim.grid.index(6, 10)]!).toBeGreaterThan(t0 + 5);
+    expect(sim.el.temperature[sim.grid.index(6, 10)]!).toBeGreaterThan(t0 + 5);
     expect(sim.ledger.energyResidualRelative()).toBeLessThan(1e-9);
   });
 
@@ -222,7 +222,7 @@ describe('Topologie und Eingriffe', () => {
     const sim = makeSim(64, 32);
     const [, r] = seriesCircuit(sim, 'supply', [{ key: 'resistor' }]);
     expect(result(sim, r!).i).toBeGreaterThan(0);
-    sim.enqueue({ kind: 'stroke', material: 'air', diameter: 1, x0: 10, y0: 10, x1: 10, y1: 10 });
+    sim.enqueue({ kind: 'stroke', material: 'air', layer: 'el', diameter: 1, x0: 10, y0: 10, x1: 10, y1: 10 });
     sim.flushCommands();
     expect(result(sim, r!).i).toBe(0);
     wire(sim, [10, 10], [10, 10]);
@@ -243,13 +243,13 @@ describe('Topologie und Eingriffe', () => {
     const housing = sim.registry.id('housing');
     sim.enqueue({ kind: 'stroke', material: 'sand', diameter: 3, x0: 6, y0: 10, x1: 6, y1: 10 });
     sim.flushCommands();
-    expect(sim.grid.material[sim.grid.index(6, 10)]).toBe(housing);
+    expect(sim.el.material[sim.grid.index(6, 10)]).toBe(housing);
     const charge = sim.component(src!)!.charge;
     sim.enqueue({ kind: 'checkpoint' });
-    sim.enqueue({ kind: 'stroke', material: 'air', diameter: 1, x0: 5, y0: 10, x1: 5, y1: 10 });
+    sim.enqueue({ kind: 'stroke', material: 'air', layer: 'tech', diameter: 1, x0: 5, y0: 10, x1: 5, y1: 10 });
     sim.flushCommands();
     expect(sim.component(src!)).toBeUndefined();
-    expect(sim.grid.material[sim.grid.index(6, 10)]).toBe(sim.registry.airId);
+    expect(sim.el.mass[sim.grid.index(6, 10)]).toBe(0);
     expect(sim.ledger.energyResidualRelative()).toBeLessThan(1e-9);
     sim.enqueue({ kind: 'undo' });
     sim.flushCommands();

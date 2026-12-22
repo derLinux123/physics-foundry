@@ -63,6 +63,9 @@ test.describe('M2 – Heizen, Kühlen, Temperaturansicht, Energiebilanz', () => 
     expect(await hook<string>(page, 'viewMode')).toBe('mechanic');
     await expect(page.locator('.legend-mechanic')).toBeVisible();
     await page.locator('#btn-view').click();
+    expect(await hook<string>(page, 'viewMode')).toBe('fluid');
+    await expect(page.locator('.legend-fluid')).toBeVisible();
+    await page.locator('#btn-view').click();
     expect(await hook<string>(page, 'viewMode')).toBe('material');
 
     await page.locator('#btn-balance').click();

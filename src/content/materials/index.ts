@@ -233,7 +233,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     color: [158, 164, 174],
     colorVariance: 6,
     category: 'solid',
-    description: 'Ortsfester Baukörper (generischer Stahl), guter Wärme- und Stromleiter. Zusammenhängende Metallzellen bilden einen elektrischen Knoten. Schmilzt im Modell nicht.',
+    description: 'Ortsfester Baukörper (generischer Stahl), guter Wärmeleiter, z. B. für Kesselwände. Leitet im Vordergrund keinen Strom zur Technik dahinter. Schmilzt im Modell nicht.',
   },
   {
     key: 'ice',
@@ -264,8 +264,8 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     tags: ['solid', 'conductor'],
     color: [196, 110, 58],
     colorVariance: 8,
-    category: 'electric',
-    description: 'Leitung. Zusammenhängende Kupferzellen bilden einen elektrischen Knoten (Leitungswiderstand vernachlässigt). Schmilzt im Modell nicht.',
+    category: 'solid',
+    description: 'Ortsfester Baustoff, sehr guter Wärmeleiter. Als Baumaterial im Vordergrund elektrisch getrennt von der Technik dahinter; Strom führen Kabel. Schmilzt im Modell nicht.',
   },
   {
     key: 'insulator',
@@ -278,8 +278,8 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     tags: ['solid', 'insulator'],
     color: [60, 64, 70],
     colorVariance: 4,
-    category: 'electric',
-    description: 'Elektrisch nichtleitender, ortsfester Baustoff (Kunststoff-Modellwerte). Trennt Leitungen.',
+    category: 'solid',
+    description: 'Ortsfester Baustoff (Kunststoff-Modellwerte), der Wärme schlecht leitet: Wärmedämmung.',
   },
   {
     key: 'housing',
@@ -309,6 +309,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     color: [214, 150, 70],
     colorVariance: 4,
     category: 'electric',
+    layer: 'el',
     description: 'Isolierte Leitung (Kupferader 1,5 mm² im Kunststoffmantel, über die Zelle gemittelt). Elektrisch wie Kupfer, leitet aber kaum Wärme. Standard des Werkzeugs „Verbinden“.',
   },
   {
@@ -323,6 +324,24 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     color: [150, 160, 172],
     colorVariance: 5,
     category: 'mechanic',
+    layer: 'mech',
     description: 'Starre Edelstahlwelle Ø 1 cm. Zusammenhängende Wellenzellen drehen mit gemeinsamer Drehzahl; Knicke wirken wie verlustfreie Winkelgetriebe 1:1. Verbindet sich nur mit Wellenanschlüssen und bricht im Modell nicht. Gilt hier nicht als elektrischer Leiter.',
+  },
+  {
+    // Homogenisierte Rohrzelle ohne Inhalt: dünnwandiges Kupferrohr, etwa 15 % der Zelle Kupfer.
+    // ρ ≈ 0,15·8960 ≈ 1340 kg/m³; λ längs ≈ 0,15·400 = 60 W/(m·K).
+    key: 'pipe',
+    name: 'Rohr',
+    phase: 'solid',
+    density: 1340,
+    heatCapacity: 385,
+    thermalConductivity: 60,
+    electricalResistivity: 1.7e-8,
+    tags: ['solid', 'pipe'],
+    color: [120, 150, 160],
+    colorVariance: 4,
+    category: 'fluid',
+    layer: 'mech',
+    description: 'Dünnwandiges Kupferrohr. Jede Rohrzelle enthält genau eine Zelle Stoff (Luft, Wasser, Dampf, Öl …). Ein freies Rohrende ist eine Öffnung zum Material davor; hinter Feststoff ist es verschlossen. Tauscht Wärme mit Inhalt und Umgebung aus.',
   },
 ];

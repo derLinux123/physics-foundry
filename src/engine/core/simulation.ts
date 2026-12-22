@@ -3,7 +3,8 @@ import { CONTACT_RULES } from '../../content/materials/reactions';
 import { FUSE_TRIP_TICKS } from '../../content/components';
 import { ComponentCatalog, getDefaultCatalog } from '../electric/catalog';
 import { ElectricNetwork, noTotals } from '../electric/network';
-import { cloneComponent, footprint, kineticEnergy, ports, shaftSides, sideInertia, type ComponentInstance, type Rotation } from '../electric/types';
+import { FluidNetwork, tankEnergy, type FluidState, type FluidWorld } from '../fluid/network';
+import { cloneComponent, footprint, isFluidModel, kineticEnergy, ports, shaftSides, sideInertia, type ComponentInstance, type Rotation } from '../electric/types';
 import { stepMovement } from '../grid/movement';
 import { forCircle, forFloodRegion, forRect, forStroke, orthoRoute } from '../grid/shapes';
 import { wireSegment } from '../electric/wires';
@@ -12,9 +13,9 @@ import { stepCombustion } from '../materials/combustion';
 import { stepContactReactions } from '../materials/reactions';
 import { MaterialRegistry } from '../materials/registry';
 import { MaterialLedger } from '../telemetry/ledger';
-import { buildConductanceTable, buildSurfaceTable, stepConduction } from '../thermal/conduction';
+import { buildConductanceTable, buildSurfaceTable, stepConduction, type TechThermal } from '../thermal/conduction';
 import { addEnergy, cellEnergy, createTally, totalEnergy, totalMass, type ConversionTally } from '../thermal/energy';
-import type { WorldCommand } from './commands';
+import type { LayerId, WorldCommand } from './commands';
 import { History } from './history';
 import { Rng, hash2 } from './rng';
 import { MODEL } from './units';
@@ -35,18 +36,22 @@ export interface SimulationOptions {
   settings?: Partial<WorldSettings>;
 }
 
-/** Vollständiger, wiederherstellbarer Zustand für Undo/Redo. */
 /** Ergebnis von Simulation.planMove: Zielzellen und nachzuziehende Leitungen. */
 export interface MovePlan {
   valid: boolean;
   /** Grund, falls ungültig. */
   reason: string;
   cells: [number, number][];
-  wires: { material: number; cells: [number, number][]; blocked: boolean }[];
+  wires: { material: number; layer: LayerId; cells: [number, number][]; blocked: boolean }[];
 }
 
+/** Vollständiger, wiederherstellbarer Zustand für Undo/Redo. */
 export interface WorldSnapshot {
   grid: GridSnapshot;
+  el: GridSnapshot;
+  mech: GridSnapshot;
+  content: GridSnapshot;
+  fluid: FluidState;
   components: ComponentInstance[];
   nextComponentId: number;
   /** Drehende Wellenzellen: Index und Winkelgeschwindigkeit. */
@@ -65,13 +70,23 @@ export function getDefaultRegistry(): MaterialRegistry {
  *  2. Rasterbewegung (Schwerkraft, Dichte, Begrenzungen)
  *  3. lokale Kontaktreaktionen (datengetrieben)
  *  4. Verbrennung (Zündung, Wärmefreisetzung, Abbrand)
- *  5. Elektrik und Wellen gekoppelt lösen (MNA), Verlustwärme ins Raster, Batterien, Sicherungen, Drehzahlen
+ *  5. Elektrik, Wellen und Pumpen gekoppelt lösen, Verlustwärme ins Raster, Batterien, Sicherungen,
+ *     Drehzahlen, Rohrinhalt bewegen
  *  6. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
  *  7. Telemetrie: Bestand, Masse, Energie
  */
 export class Simulation {
   readonly registry: MaterialRegistry;
+  /** Vordergrund: bewegliches und gebautes Material. */
   readonly grid: WorldGrid;
+  /** Technik-Ebene Elektrik: Leitungen und die Gehäuse aller Bauteile. */
+  readonly el: WorldGrid;
+  /** Technik-Ebene Wellen und Rohre (Bauteile nur über comp). */
+  readonly mech: WorldGrid;
+  /** Rohrinhalt, eine Zelle je Rohrzelle. */
+  readonly content: WorldGrid;
+  /** Alle Raster (für Bestand, Masse, Energie). */
+  readonly grids: readonly WorldGrid[];
   readonly rng: Rng;
   readonly ledger: MaterialLedger;
   readonly history = new History<WorldSnapshot>();
@@ -80,6 +95,7 @@ export class Simulation {
   components: ComponentInstance[] = [];
   nextComponentId = 1;
   readonly electric: ElectricNetwork;
+  readonly fluid: FluidNetwork;
   /** Winkelgeschwindigkeit je Wellenzelle (rad/s); 0 für alle anderen Zellen. */
   readonly shaftOmega: Float64Array;
   /** Hinweise aus Eingriffen (z. B. „Platz belegt“), von der UI abzuholen. */
@@ -93,12 +109,26 @@ export class Simulation {
   private readonly conductance: Float64Array;
   private readonly surface: Float64Array;
   private readonly scratch: Float64Array;
+  private readonly techDE: TechThermal['dE'];
+  private readonly world: FluidWorld;
+  /** Belegte Technikzellen, nach Eingriffen neu bestimmt. */
+  private elCells: number[] = [];
+  private mechCells: number[] = [];
+  private cellsDirty = true;
+  /** Strömungszustand, der beim nächsten Neuaufbau des Fluidnetzes übernommen wird. */
+  private pendingFluid: FluidState | null = null;
 
   constructor(opts: SimulationOptions) {
     this.registry = opts.registry ?? getDefaultRegistry();
     this.catalog = opts.catalog ?? getDefaultCatalog();
     this.grid = new WorldGrid(opts.width, opts.height);
+    this.el = new WorldGrid(opts.width, opts.height, true);
+    this.mech = new WorldGrid(opts.width, opts.height, true);
+    this.content = new WorldGrid(opts.width, opts.height, true);
+    this.grids = [this.grid, this.el, this.mech, this.content];
     this.electric = new ElectricNetwork(this.grid.size);
+    this.fluid = new FluidNetwork(this.grid.size);
+    this.world = { front: this.grid, el: this.el, mech: this.mech, content: this.content, reg: this.registry, tick: 0 };
     this.shaftOmega = new Float64Array(this.grid.size);
     this.grid.mass.fill(this.registry.paintMass[this.registry.airId]!);
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
@@ -110,6 +140,7 @@ export class Simulation {
     this.conductance = buildConductanceTable(this.registry);
     this.surface = buildSurfaceTable(this.registry);
     this.scratch = new Float64Array(this.grid.size);
+    this.techDE = { el: new Float64Array(this.grid.size), mech: new Float64Array(this.grid.size), content: new Float64Array(this.grid.size) };
     this.resetBalances();
   }
 
@@ -119,9 +150,30 @@ export class Simulation {
 
   /** Setzt alle Bilanzen auf den aktuellen Zustand als Ausgangspunkt. */
   resetBalances(): void {
-    this.ledger.resetBaseline(this.grid.material, this.systemEnergy(), totalMass(this.grid));
-    this.ledger.energyStored = this.storedEnergy();
-    this.ledger.energyKinetic = this.kineticEnergy();
+    this.ledger.resetBaseline(this.grids, this.systemEnergy(), this.systemMass());
+    this.updateTelemetry();
+    this.ledger.initial.set(this.ledger.counts);
+  }
+
+  /** Enthalpie der in Druckbehältern gespeicherten Pakete (J). */
+  private parcelEnergy(c: ComponentInstance): number {
+    const reg = this.registry;
+    let e = 0;
+    for (const p of c.parcels) e += p.mass * (reg.enthalpyOffset[p.material]! + reg.heatCapacity[p.material]! * p.temperature + p.latent);
+    return e;
+  }
+
+  /** Masse aller Raster und Druckbehälter (kg). */
+  systemMass(): number {
+    let m = 0;
+    for (const g of this.grids) m += totalMass(g);
+    for (const c of this.components) for (const p of c.parcels) m += p.mass;
+    return m;
+  }
+
+  /** In den Gaspolstern der Druckbehälter gespeicherte Energie (J). */
+  pressureEnergy(): number {
+    return this.fluid.pressureEnergy(this.components, this.catalog);
   }
 
   /** In Batterien gespeicherte Energie (J). */
@@ -141,9 +193,12 @@ export class Simulation {
     return e;
   }
 
-  /** Gesamtenergie des Systems: Enthalpie des Rasters + Batteriespeicher + Rotation (J). */
+  /** Gesamtenergie des Systems: Enthalpie aller Raster und Behälter + Batterien + Rotation + Gaspolster (J). */
   systemEnergy(): number {
-    return totalEnergy(this.grid, this.registry) + this.storedEnergy() + this.kineticEnergy();
+    let e = this.storedEnergy() + this.kineticEnergy() + this.pressureEnergy();
+    for (const g of this.grids) e += totalEnergy(g, this.registry);
+    for (const c of this.components) e += this.parcelEnergy(c);
+    return e;
   }
 
   component(id: number): ComponentInstance | undefined {
@@ -178,7 +233,9 @@ export class Simulation {
     stepContactReactions(g, reg, this.rng, this.tick, this.reactions);
     const comb = stepCombustion(g, reg, this.rng, this.reactions);
     this.stepElectric();
-    const cond = stepConduction(g, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null }, this.reactions);
+    this.refreshCells();
+    const tech: TechThermal = { el: this.el, mech: this.mech, content: this.content, elCells: this.elCells, mechCells: this.mechCells, dE: this.techDE };
+    const cond = stepConduction(g, tech, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null }, this.reactions);
     const l = this.ledger;
     l.chemicalReleased += comb.released;
     l.energyCombustion += comb.retained;
@@ -196,11 +253,38 @@ export class Simulation {
   }
 
   private updateTelemetry(): void {
-    this.ledger.recount(this.grid.material);
-    this.ledger.energyStored = this.storedEnergy();
-    this.ledger.energyKinetic = this.kineticEnergy();
-    this.ledger.energyNow = totalEnergy(this.grid, this.registry) + this.ledger.energyStored + this.ledger.energyKinetic;
-    this.ledger.massNow = totalMass(this.grid);
+    const l = this.ledger;
+    l.recount(this.grids);
+    for (const c of this.components) for (const p of c.parcels) l.counts[p.material]!++;
+    l.energyStored = this.storedEnergy();
+    l.energyKinetic = this.kineticEnergy();
+    l.energyPressure = this.pressureEnergy();
+    l.energyNow = this.systemEnergy();
+    l.massNow = this.systemMass();
+  }
+
+  /** Aktualisiert die abgeleiteten Bestände und Summen (nach dem Laden). */
+  refreshTelemetry(): void {
+    this.updateTelemetry();
+  }
+
+  private refreshCells(): void {
+    if (!this.cellsDirty) return;
+    this.elCells = [];
+    this.mechCells = [];
+    for (let i = 0; i < this.grid.size; i++) {
+      if (this.el.mass[i]! > 0) this.elCells.push(i);
+      if (this.mech.mass[i]! > 0) this.mechCells.push(i);
+    }
+    this.cellsDirty = false;
+  }
+
+  /** Technik wurde geändert (Laden): alle abgeleiteten Strukturen neu aufbauen. */
+  invalidateTech(fluid: FluidState | null): void {
+    this.cellsDirty = true;
+    this.electric.dirty = true;
+    this.fluid.dirty = true;
+    this.pendingFluid = fluid;
   }
 
   // --- Externe Eingriffe -------------------------------------------------
@@ -229,26 +313,34 @@ export class Simulation {
       case 'clear': {
         for (const comp of [...this.components]) this.removeComponent(comp.id);
         const air = this.registry.airId;
-        for (let i = 0; i < g.size; i++) this.paintIndex(i, air, true);
+        for (let i = 0; i < g.size; i++) {
+          this.setCell(this.el, i, -1);
+          this.setCell(this.mech, i, -1);
+          this.paintIndex(i, air, true);
+        }
         return;
       }
       case 'stroke': {
         const m = this.registry.id(c.material);
-        forStroke(c.x0, c.y0, c.x1, c.y1, c.diameter, (x, y) => this.paint(x, y, m));
+        forStroke(c.x0, c.y0, c.x1, c.y1, c.diameter, (x, y) => this.paint(x, y, m, c.layer));
         return;
       }
       case 'rect': {
         const m = this.registry.id(c.material);
-        forRect(c.x0, c.y0, c.x1, c.y1, c.diameter, c.filled, (x, y) => this.paint(x, y, m));
+        forRect(c.x0, c.y0, c.x1, c.y1, c.diameter, c.filled, (x, y) => this.paint(x, y, m, c.layer));
         return;
       }
       case 'circle': {
         const m = this.registry.id(c.material);
-        forCircle(c.cx, c.cy, c.r, c.diameter, c.filled, (x, y) => this.paint(x, y, m));
+        forCircle(c.cx, c.cy, c.r, c.diameter, c.filled, (x, y) => this.paint(x, y, m, c.layer));
         return;
       }
       case 'fill': {
         const m = this.registry.id(c.material);
+        if (this.registry.get(m).layer) {
+          this.notices.push('Füllen geht nur mit Material im Vordergrund.');
+          return;
+        }
         if (!g.inBounds(c.x, c.y) || g.material[g.index(c.x, c.y)] === m) return;
         forFloodRegion(g.width, g.height, g.material, c.x, c.y, (i) => this.paintIndex(i, m, false));
         return;
@@ -259,7 +351,7 @@ export class Simulation {
         forStroke(c.x0, c.y0, c.x1, c.y1, c.diameter, (x, y) => {
           if (g.inBounds(x, y)) cells.add(g.index(x, y));
         });
-        for (const i of cells) this.heatIndex(i, c.deltaK);
+        for (const i of cells) for (const gr of this.grids) if (gr.mass[i]! > 0) this.heatIndex(gr, i, c.deltaK);
         return;
       }
       case 'settings':
@@ -275,19 +367,26 @@ export class Simulation {
       case 'move-component':
         this.moveComponent(c.id, c.x, c.y, c.rot, c.rewire);
         return;
-      case 'erase-segment':
-        for (const i of wireSegment(g, this.registry, c.x, c.y)) this.paintIndex(i, this.registry.airId, false);
+      case 'erase-segment': {
+        const seg = this.segmentAt(c.x, c.y);
+        if (seg) for (const i of seg.cells) this.setCell(seg.layer === 'el' ? this.el : this.mech, i, -1);
         return;
+      }
       case 'component-param': {
         const comp = this.component(c.id);
         if (!comp) return;
-        const v = this.catalog.clampParam(comp.key, c.param, c.value);
+        let v = this.catalog.clampParam(comp.key, c.param, c.value);
         if (v === null) return;
         const def = this.catalog.def(comp.key);
-        const k0 = kineticEnergy(def, comp);
+        const fill = def.model === 'tank' ? this.fluid.tankFill(comp) : 0;
+        if (c.param === 'volume' && v < fill * 1.25) {
+          v = Math.min(comp.params.volume!, Math.ceil(fill * 1.25));
+          this.notices.push('Behälter ist zu voll für dieses Volumen.');
+        }
+        const k0 = kineticEnergy(def, comp) + (def.model === 'tank' ? tankEnergy(comp.params.volume!, fill) : 0);
         comp.params[c.param] = v;
         // Geändertes Trägheitsmoment bei Drehung: Energieänderung ist ein externer Eingriff.
-        this.ledger.energyExternal += kineticEnergy(def, comp) - k0;
+        this.ledger.energyExternal += kineticEnergy(def, comp) + (def.model === 'tank' ? tankEnergy(comp.params.volume!, fill) : 0) - k0;
         if (def.model === 'battery') {
           const cap = comp.params.capacityWh! * 3600;
           if (comp.charge > cap) {
@@ -317,7 +416,7 @@ export class Simulation {
   snapshot(): WorldSnapshot {
     const shafts: [number, number][] = [];
     for (let i = 0; i < this.shaftOmega.length; i++) if (this.shaftOmega[i] !== 0) shafts.push([i, this.shaftOmega[i]!]);
-    return { grid: this.grid.snapshot(), components: this.components.map(cloneComponent), nextComponentId: this.nextComponentId, shafts };
+    return { grid: this.grid.snapshot(), el: this.el.snapshot(), mech: this.mech.snapshot(), content: this.content.snapshot(), fluid: this.pendingFluid ?? this.fluid.exportState(), components: this.components.map(cloneComponent), nextComponentId: this.nextComponentId, shafts };
   }
 
   // --- Elektrik ------------------------------------------------------------
@@ -332,7 +431,7 @@ export class Simulation {
         this.notices.push('Bauteil passt nicht in die Welt.');
         return;
       }
-      if (g.comp[g.index(cx, cy)] !== 0) {
+      if (this.el.comp[g.index(cx, cy)] !== 0) {
         this.notices.push('Platz ist bereits von einem Bauteil belegt.');
         return;
       }
@@ -351,17 +450,20 @@ export class Simulation {
       charge: def.model === 'battery' ? params.capacityWh! * 3600 : 0,
       overTicks: 0,
       omega: [0, 0],
+      parcels: [],
     };
     const housing = this.registry.id('housing');
     for (const [cx, cy] of cells) {
       const i = g.index(cx, cy);
-      this.paintIndex(i, housing, true);
-      g.comp[i] = comp.id;
+      this.setCell(this.el, i, housing);
+      this.setCell(this.mech, i, -1);
+      this.el.comp[i] = comp.id;
+      this.mech.comp[i] = comp.id;
     }
     // Geladene Batterie bringt gespeicherte Energie mit (externer Eingriff).
     this.ledger.energyExternal += comp.charge;
     this.components.push(comp);
-    this.electric.dirty = true;
+    this.markComponent(comp);
   }
 
   private removeComponent(id: number): void {
@@ -373,13 +475,45 @@ export class Simulation {
     for (const [cx, cy] of footprint(this.catalog.def(comp.key), comp)) {
       if (!g.inBounds(cx, cy)) continue;
       const i = g.index(cx, cy);
-      if (g.comp[i] !== id) continue;
-      g.comp[i] = 0;
-      this.paintIndex(i, this.registry.airId, true);
+      if (this.el.comp[i] !== id) continue;
+      this.el.comp[i] = 0;
+      this.mech.comp[i] = 0;
+      this.setCell(this.el, i, -1);
     }
+    if (comp.parcels.length > 0) {
+      // Der Inhalt eines Behälters wird mit ihm entfernt.
+      const l = this.ledger;
+      l.energyExternal -= this.parcelEnergy(comp);
+      for (const p of comp.parcels) {
+        l.massExternal -= p.mass;
+        l.external[p.material]!--;
+      }
+    }
+    if (this.catalog.def(comp.key).model === 'tank') this.ledger.energyExternal -= tankEnergy(comp.params.volume!, this.fluid.tankFill(comp));
     this.ledger.energyExternal -= comp.charge + kineticEnergy(this.catalog.def(comp.key), comp);
     this.electric.results.delete(id);
+    this.markComponent(comp);
+  }
+
+  private markComponent(comp: ComponentInstance): void {
+    this.cellsDirty = true;
     this.electric.dirty = true;
+    if (isFluidModel(this.catalog.def(comp.key).model)) this.markFluid();
+  }
+
+  /** Fluidnetz neu aufbauen; angesammelte Paketbruchteile verfallen (Gaspolster: extern gebucht). */
+  private markFluid(): void {
+    this.fluid.dirty = true;
+    this.pendingFluid = null;
+  }
+
+  /** Leitungs-, Wellen- oder Rohrsegment unter einer Zelle; liegen beide Ebenen übereinander, gilt die Leitung. */
+  segmentAt(x: number, y: number): { layer: 'el' | 'mech'; cells: number[] } | null {
+    for (const layer of ['el', 'mech'] as const) {
+      const cells = wireSegment(layer === 'el' ? this.el : this.mech, this.registry, x, y);
+      if (cells.length > 0) return { layer, cells };
+    }
+    return null;
   }
 
   /**
@@ -397,38 +531,38 @@ export class Simulation {
     const cells = footprint(def, { x, y, rot });
     for (const [cx, cy] of cells) {
       if (!g.inBounds(cx, cy)) return { ...none, reason: 'Bauteil passt dort nicht in die Welt.', cells };
-      const o = g.comp[g.index(cx, cy)]!;
+      const o = this.el.comp[g.index(cx, cy)]!;
       if (o !== 0 && o !== id) return { ...none, reason: 'Platz ist bereits von einem Bauteil belegt.', cells };
     }
     const wires: MovePlan['wires'] = [];
     if (rewire) {
       const inNew = new Set(cells.map(([cx, cy]) => g.index(cx, cy)));
-      const isFreeConductor = (px: number, py: number, mask: Uint8Array): boolean => {
-        if (!g.inBounds(px, py)) return false;
-        const i = g.index(px, py);
-        return g.comp[i] === 0 && mask[g.material[i]!] === 1;
+      const isFreeConductor = (gr: WorldGrid, px: number, py: number, mask: Uint8Array): boolean => {
+        if (!gr.inBounds(px, py)) return false;
+        const i = gr.index(px, py);
+        return gr.comp[i] === 0 && mask[gr.material[i]!] === 1;
       };
       const oldPorts = ports(def, comp);
       const newPorts = ports(def, { x, y, rot });
       oldPorts.forEach((op, k) => {
         const np = newPorts[k]!;
-        const mask = op.kind === 'el' ? reg.conductor : reg.shaft;
-        const other = op.kind === 'el' ? reg.shaft : reg.conductor;
+        const mask = op.kind === 'el' ? reg.conductor : op.kind === 'mech' ? reg.shaft : reg.pipe;
+        const gr = op.kind === 'el' ? this.el : this.mech;
         // Masse: nur der erste angeschlossene Nachbar wird nachgezogen.
         for (let j = 0; j < op.outward.length; j++) {
           const [ox, oy] = op.outward[j]!;
-          if (!isFreeConductor(ox, oy, mask)) continue;
+          if (!isFreeConductor(gr, ox, oy, mask)) continue;
           const [nx, ny] = np.outward[j]!;
           if (inNew.has(g.index(ox, oy)) || !g.inBounds(nx, ny)) break;
-          if (isFreeConductor(nx, ny, mask) || (nx === ox && ny === oy)) break;
+          if (isFreeConductor(gr, nx, ny, mask) || (nx === ox && ny === oy)) break;
           const horizontal = nx !== np.cell[0];
           const isBlocked = (route: [number, number][]): boolean =>
             route.some(([rx, ry]) => {
               if (!g.inBounds(rx, ry)) return true;
               const i = g.index(rx, ry);
-              // Leitungen und Wellen dürfen sich nicht gegenseitig überschreiben.
-              if (inNew.has(i) || other[g.material[i]!] === 1) return true;
-              const o = g.comp[i]!;
+              // Wellen und Rohre dürfen sich nicht gegenseitig überschreiben.
+              if (inNew.has(i) || (gr.mass[i]! > 0 && gr.comp[i] === 0 && mask[gr.material[i]!] !== 1)) return true;
+              const o = gr.comp[i]!;
               return o !== 0 && o !== id;
             });
           // Kandidaten: erst in Portachse, dann quer; sonst umgekehrt; sonst 1–2 Zellen
@@ -443,7 +577,7 @@ export class Simulation {
             for (const h of [!horizontal, horizontal]) candidates.push([...stub, ...orthoRoute(sx, sy, ox, oy, h).slice(1)]);
           }
           const route = candidates.find((r) => !isBlocked(r)) ?? candidates[0]!;
-          wires.push({ material: g.material[g.index(ox, oy)]!, cells: route, blocked: isBlocked(route) });
+          wires.push({ material: gr.material[g.index(ox, oy)]!, layer: op.kind === 'el' ? 'el' : 'mech', cells: route, blocked: isBlocked(route) });
           break;
         }
       });
@@ -464,10 +598,11 @@ export class Simulation {
     const l = this.ledger;
     const def = this.catalog.def(comp.key);
     const old = footprint(def, comp).map(([cx, cy]) => g.index(cx, cy));
-    const temps = old.map((i) => g.temperature[i]!);
+    const temps = old.map((i) => this.el.temperature[i]!);
     for (const i of old) {
-      g.comp[i] = 0;
-      this.paintIndex(i, reg.airId, true);
+      this.el.comp[i] = 0;
+      this.mech.comp[i] = 0;
+      this.setCell(this.el, i, -1);
     }
     comp.x = x;
     comp.y = y;
@@ -475,19 +610,19 @@ export class Simulation {
     const housing = reg.id('housing');
     plan.cells.forEach(([cx, cy], k) => {
       const i = g.index(cx, cy);
-      this.paintIndex(i, housing, true);
-      g.comp[i] = id;
+      this.setCell(this.el, i, housing);
+      this.setCell(this.mech, i, -1);
+      this.el.comp[i] = id;
+      this.mech.comp[i] = id;
       // Das Gehäuse nimmt seine Temperatur mit (als Eingriff gebucht).
-      const e0 = cellEnergy(g, reg, i);
-      g.temperature[i] = temps[k]!;
-      g.latent[i] = 0;
-      addEnergy(g, reg, i, 0, null);
-      l.energyExternal += cellEnergy(g, reg, i) - e0;
+      const e0 = cellEnergy(this.el, reg, i);
+      this.el.temperature[i] = temps[k]!;
+      l.energyExternal += cellEnergy(this.el, reg, i) - e0;
     });
     // Gesperrte Routen werden nicht gezogen (der Anschluss bleibt offen).
-    for (const w of plan.wires) if (!w.blocked) for (const [cx, cy] of w.cells) this.paint(cx, cy, w.material);
+    for (const w of plan.wires) if (!w.blocked) for (const [cx, cy] of w.cells) this.paint(cx, cy, w.material, w.layer);
     this.electric.results.delete(id);
-    this.electric.dirty = true;
+    this.markComponent(comp);
   }
 
   /**
@@ -496,10 +631,24 @@ export class Simulation {
    */
   solveElectric(): void {
     if (this.electric.dirty) {
-      this.electric.rebuild(this.grid, this.registry, this.components, this.catalog);
+      this.electric.rebuild(this.el, this.mech, this.registry, this.components, this.catalog);
       this.settleShafts();
     }
-    this.electric.solve(this.components, this.catalog, MODEL.dtS);
+    this.ensureFluid();
+    this.world.tick = this.tick;
+    const pumps = this.fluid.prepare(this.world, this.electric, MODEL.dtS);
+    this.electric.solve(this.components, this.catalog, MODEL.dtS, pumps);
+    this.fluid.finish(this.electric);
+  }
+
+  /** Baut das Fluidnetz bei Bedarf neu auf. Verfallende Bruchteile in Gaspolstern sind Eingriffe. */
+  private ensureFluid(): void {
+    if (!this.fluid.dirty) return;
+    const restored = this.pendingFluid !== null;
+    const u0 = this.pressureEnergy();
+    this.fluid.rebuild(this.world, this.components, this.catalog, this.pendingFluid);
+    this.pendingFluid = null;
+    if (!restored) this.ledger.energyExternal += this.pressureEnergy() - u0;
   }
 
   /**
@@ -543,11 +692,12 @@ export class Simulation {
   /** Verteilt Reibungswärme gleichmäßig auf Wellenzellen und Gehäuse einer Welle. */
   private heatShaft(k: number, joule: number): void {
     if (joule === 0) return;
-    const g = this.grid;
     const s = this.electric.shafts[k]!;
-    const cells = [...s.cells];
-    for (const m of s.members) for (const [x, y] of footprint(m.def, m.comp)) cells.push(g.index(x, y));
-    for (const i of cells) addEnergy(g, this.registry, i, joule / cells.length, this.reactions);
+    const housings: number[] = [];
+    for (const m of s.members) for (const [x, y] of footprint(m.def, m.comp)) housings.push(this.el.index(x, y));
+    const share = joule / (s.cells.length + housings.length);
+    for (const i of s.cells) addEnergy(this.mech, this.registry, i, share, this.reactions);
+    for (const i of housings) addEnergy(this.el, this.registry, i, share, this.reactions);
     this.ledger.frictionHeat += joule;
   }
 
@@ -567,15 +717,13 @@ export class Simulation {
 
   /** Schritt 5: Netz lösen und Energieflüsse eines Ticks buchen. */
   private stepElectric(): void {
-    const g = this.grid;
+    const g = this.el;
     const dt = MODEL.dtS;
     if (this.components.length === 0) {
       this.electric.results.clear();
       this.electric.totals = noTotals();
-      if (this.electric.dirty) {
-        this.electric.rebuild(g, this.registry, this.components, this.catalog);
-        this.settleShafts();
-      }
+      this.solveElectric();
+      this.fluid.step(this.world, this.ledger, this.reactions, this.components, dt);
       return;
     }
     // Übertemperatur zerstört Bauteile (dauerhaft offen).
@@ -623,35 +771,94 @@ export class Simulation {
     this.stepShafts();
     l.energySupply += this.electric.totals.supplyW * dt;
     l.energyDrive += this.electric.totals.driveW * dt;
+    this.fluid.step(this.world, l, this.reactions, this.components, dt);
   }
 
-  private paint(x: number, y: number, m: number): void {
-    if (this.grid.inBounds(x, y)) this.paintIndex(this.grid.index(x, y), m, false);
+  private paint(x: number, y: number, m: number, layer?: LayerId | 'tech'): void {
+    if (!this.grid.inBounds(x, y)) return;
+    const i = this.grid.index(x, y);
+    const reg = this.registry;
+    const target = layer ?? reg.get(m).layer ?? 'front';
+    if (target === 'front') {
+      // Kabel, Wellen und Rohre gibt es nur in der Technik.
+      if (!reg.get(m).layer) this.paintIndex(i, m, false);
+      return;
+    }
+    if (m === reg.airId) {
+      if (target === 'tech' && this.el.comp[i] !== 0) {
+        this.removeComponent(this.el.comp[i]!);
+        return;
+      }
+      if (target !== 'mech') this.eraseTech(this.el, i);
+      if (target !== 'el') this.eraseTech(this.mech, i);
+      return;
+    }
+    if (target === 'tech') return;
+    const g = target === 'el' ? this.el : this.mech;
+    const fits = target === 'el' ? reg.conductor[m] === 1 : reg.shaft[m] === 1 || reg.pipe[m] === 1;
+    // Bauteile werden nicht übermalt.
+    if (!fits || g.comp[i] !== 0 || (g.mass[i]! > 0 && g.material[i] === m)) return;
+    this.setCell(g, i, m);
+  }
+
+  private eraseTech(g: WorldGrid, i: number): void {
+    if (g.comp[i] === 0) this.setCell(g, i, -1);
   }
 
   /**
-   * Ersetzt eine Zelle durch frisches Material (Maltemperatur, Malmasse) und verbucht
+   * Setzt (m ≥ 0) oder leert (m = −1) eine Technikzelle und verbucht alles als externen Eingriff.
+   * Neue Rohre enthalten Umgebungsluft; der Inhalt entfernter Rohre wird mit entfernt.
+   */
+  private setCell(g: WorldGrid, i: number, m: number): void {
+    const reg = this.registry;
+    if (m < 0 && g.mass[i] === 0) return;
+    this.cellsDirty = true;
+    this.electric.dirty = true;
+    const w = g === this.mech ? this.shaftOmega[i]! : 0;
+    if (w !== 0) {
+      // Entfernte Welle nimmt ihre Rotationsenergie mit.
+      this.ledger.energyExternal -= 0.5 * MODEL.shaftInertia * w * w;
+      this.shaftOmega[i] = 0;
+    }
+    const wasPipe = g.mass[i]! > 0 && reg.pipe[g.material[i]!] === 1;
+    const isPipe = m >= 0 && reg.pipe[m] === 1;
+    this.replaceTech(g, i, m);
+    if (wasPipe || isPipe) {
+      this.replaceTech(this.content, i, isPipe ? reg.airId : -1);
+      this.markFluid();
+    }
+  }
+
+  private replaceTech(g: WorldGrid, i: number, m: number): void {
+    const l = this.ledger;
+    const reg = this.registry;
+    if (g.mass[i]! > 0) {
+      l.external[g.material[i]!]!--;
+      l.energyExternal -= cellEnergy(g, reg, i);
+      l.massExternal -= g.mass[i]!;
+    }
+    g.clearCell(i);
+    if (m < 0) return;
+    g.material[i] = m;
+    g.temperature[i] = reg.paintT[m]!;
+    g.mass[i] = reg.paintMass[m]!;
+    const x = i % g.width;
+    g.variant[i] = hash2(x, (i - x) / g.width, this.tick) & 0xff;
+    l.external[m]!++;
+    l.energyExternal += cellEnergy(g, reg, i);
+    l.massExternal += g.mass[i]!;
+  }
+
+  /**
+   * Ersetzt eine Vordergrundzelle durch frisches Material (Maltemperatur, Malmasse) und verbucht
    * Bestand, Masse und Energie als externen Eingriff. force: auch gleiches Material neu setzen.
    */
   private paintIndex(i: number, m: number, force: boolean): void {
     const g = this.grid;
     const reg = this.registry;
-    const id = g.comp[i]!;
-    if (id !== 0) {
-      // Bauteilzellen werden nicht übermalt; der Radierer entfernt das ganze Bauteil.
-      if (m === reg.airId) this.removeComponent(id);
-      return;
-    }
     const old = g.material[i]!;
     if (old === m && !force) return;
-    if (reg.conductor[old] === 1 || reg.conductor[m] === 1 || reg.shaft[old] === 1 || reg.shaft[m] === 1) this.electric.dirty = true;
     const l = this.ledger;
-    const w = this.shaftOmega[i]!;
-    if (w !== 0) {
-      // Entfernte Welle nimmt ihre Rotationsenergie mit.
-      l.energyExternal -= 0.5 * MODEL.shaftInertia * w * w;
-      this.shaftOmega[i] = 0;
-    }
     const e0 = cellEnergy(g, reg, i);
     const m0 = g.mass[i]!;
     l.external[old]!--;
@@ -675,8 +882,7 @@ export class Simulation {
   }
 
   /** Heizen/Kühlen: Energie m·c·ΔT zuführen, begrenzt auf den Modell-Temperaturbereich. */
-  private heatIndex(i: number, deltaK: number): void {
-    const g = this.grid;
+  private heatIndex(g: WorldGrid, i: number, deltaK: number): void {
     const reg = this.registry;
     const l = this.ledger;
     const before = g.material[i]!;
@@ -701,21 +907,24 @@ export class Simulation {
 
   /** Stellt einen Schnappschuss her und verbucht die Änderung als externen Eingriff. */
   private restoreTracked(s: WorldSnapshot): void {
-    const g = this.grid;
     const l = this.ledger;
-    l.recount(g.material);
+    this.updateTelemetry();
     const before = l.counts.slice();
     const e0 = this.systemEnergy();
-    const m0 = totalMass(g);
-    g.restore(s.grid);
+    const m0 = this.systemMass();
+    this.grid.restore(s.grid);
+    this.el.restore(s.el);
+    this.mech.restore(s.mech);
+    this.content.restore(s.content);
     this.components = s.components.map(cloneComponent);
     this.nextComponentId = s.nextComponentId;
     this.shaftOmega.fill(0);
     for (const [i, w] of s.shafts) this.shaftOmega[i] = w;
-    this.electric.dirty = true;
-    l.recount(g.material);
+    this.invalidateTech(s.fluid);
+    this.ensureFluid();
+    this.updateTelemetry();
     for (let m = 0; m < before.length; m++) l.external[m]! += l.counts[m]! - before[m]!;
     l.energyExternal += this.systemEnergy() - e0;
-    l.massExternal += totalMass(g) - m0;
+    l.massExternal += this.systemMass() - m0;
   }
 }

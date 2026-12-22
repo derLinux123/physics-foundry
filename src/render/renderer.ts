@@ -1,11 +1,12 @@
 import { hash2 } from '../engine/core/rng';
 import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
-import type { MaterialRegistry } from '../engine/materials/registry';
+import { PHASE_GAS, PHASE_LIQUID, type MaterialRegistry } from '../engine/materials/registry';
 import type { Camera } from '../input/camera';
 import type { Simulation } from '../engine/core/simulation';
-import { footprint, ports, shaftSides, type Rotation } from '../engine/electric/types';
+import { footprint, isFluidModel, ports, shaftSides, type PortKind, type Rotation } from '../engine/electric/types';
 import { RPM } from '../engine/electric/network';
 import { computeWireFlows, type WireFlows } from '../engine/electric/wires';
+import { formatFlow, formatPressure } from './format';
 import { symbolLayers } from './symbols';
 
 export type Preview =
@@ -25,7 +26,15 @@ export type Preview =
 export const DETAIL_ZOOM = 5;
 
 const FIRE_SHADES = 32;
-export type ViewMode = 'material' | 'temperature' | 'electric' | 'mechanic';
+export type ViewMode = 'material' | 'temperature' | 'electric' | 'mechanic' | 'fluid';
+
+/** Farbskala der Druckansicht: −1 … 0 … +1 (relativ zu ±pmax). */
+export const PRESSURE_STOPS: readonly [number, readonly [number, number, number]][] = [
+  [-1, [150, 90, 255]],
+  [0, [90, 130, 150]],
+  [0.5, [240, 200, 70]],
+  [1, [255, 80, 50]],
+];
 
 /** Farbskala der Potentialansicht: −1 … 0 … +1 (relativ zu ±vmax). */
 export const POTENTIAL_STOPS: readonly [number, readonly [number, number, number]][] = [
@@ -64,7 +73,15 @@ export class Renderer {
   private tempLut: Uint32Array;
   private tempLutAir: Uint32Array;
   private glowLut: Uint32Array;
+  private readonly veil: HTMLCanvasElement;
+  private vctx: CanvasRenderingContext2D;
+  private veilImage: ImageData;
+  private veilPixels: Uint32Array;
   viewMode: ViewMode = 'material';
+  /** Beim Bauen von Technik wird der Vordergrund davor durchscheinend. */
+  xray = false;
+  /** Größter Druckbetrag (Pa) der letzten Fluidansicht (für die Legende). */
+  lastPmax = 0;
   /** Größter Potentialbetrag der letzten Elektrikansicht (für die Legende). */
   lastVmax = 0;
   /** Ob in der letzten Elektrikansicht ein Massebezug existierte. */
@@ -92,6 +109,12 @@ export class Renderer {
     const bctx = this.buffer.getContext('2d');
     if (!bctx) throw new Error('Canvas 2D nicht verfügbar');
     this.bctx = bctx;
+    this.veil = document.createElement('canvas');
+    const vctx = this.veil.getContext('2d');
+    if (!vctx) throw new Error('Canvas 2D nicht verfügbar');
+    this.vctx = vctx;
+    this.veilImage = new ImageData(1, 1);
+    this.veilPixels = new Uint32Array(1);
     this.image = new ImageData(1, 1);
     this.pixels = new Uint32Array(1);
     this.setWorldSize(width, height);
@@ -107,6 +130,10 @@ export class Renderer {
     this.buffer.height = height;
     this.image = this.bctx.createImageData(width, height);
     this.pixels = new Uint32Array(this.image.data.buffer);
+    this.veil.width = width;
+    this.veil.height = height;
+    this.veilImage = this.vctx.createImageData(width, height);
+    this.veilPixels = new Uint32Array(this.veilImage.data.buffer);
   }
 
   resize(cssW: number, cssH: number, dpr: number): void {
@@ -129,19 +156,24 @@ export class Renderer {
     const flicker = tick >> 1;
     const T = grid.temperature;
     const air = this.registry.airId;
-    if (this.viewMode === 'electric') {
-      this.fillElectric(sim);
-    } else if (this.viewMode === 'mechanic') {
-      for (let i = 0; i < grid.size; i++) {
-        const c = lut[(mat[i]! << 8) | variant[i]!]!;
-        px[i] = this.registry.shaft[mat[i]!] === 1 ? c : mix(c, 0xff0a0c0f, 0.7);
-      }
+    const detail = camera.zoom >= DETAIL_ZOOM;
+    const technical = this.viewMode === 'electric' || this.viewMode === 'mechanic' || this.viewMode === 'fluid';
+    if (technical) {
+      for (let i = 0; i < grid.size; i++) px[i] = mix(lut[(mat[i]! << 8) | variant[i]!]!, 0xff0a0c0f, 0.7);
+      if (this.viewMode === 'electric') this.fillElectric(sim, !detail);
+      else if (this.viewMode === 'fluid') this.fillFluid(sim, !detail);
+      else if (!detail) this.fillTech(sim, (i) => this.registry.shaft[sim.mech.material[i]!] === 1);
     } else if (this.viewMode === 'temperature') {
       const tl = this.tempLut;
       const ta = this.tempLutAir;
       for (let i = 0; i < grid.size; i++) {
         const k = Math.max(0, Math.min(TEMP_LUT_MAX_K, Math.round(T[i]!)));
         px[i] = mat[i] === air ? ta[k]! : tl[k]!;
+      }
+      // Technik mit eigener Temperatur: Leitung/Gehäuse vor Rohrinhalt vor Welle
+      for (let i = 0; i < grid.size; i++) {
+        const g = sim.el.mass[i]! > 0 ? sim.el : sim.content.mass[i]! > 0 ? sim.content : sim.mech.mass[i]! > 0 ? sim.mech : null;
+        if (g) px[i] = tl[Math.max(0, Math.min(TEMP_LUT_MAX_K, Math.round(g.temperature[i]!)))]!;
       }
     } else {
       const glow = this.glowLut;
@@ -162,6 +194,8 @@ export class Renderer {
         }
       }
     }
+    const veiled = this.viewMode === 'material' && this.fillVeil(sim);
+    if (veiled && !detail) this.fillTech(sim, () => true);
     this.bctx.putImageData(this.image, 0, 0);
 
     const ctx = this.ctx;
@@ -172,17 +206,30 @@ export class Renderer {
     const o = camera.worldToScreen(0, 0);
     const z = camera.zoom;
     ctx.drawImage(this.buffer, o.x, o.y, grid.width * z, grid.height * z);
+    const now = performance.now() / 1000;
+    this.advanceSpin(sim, now);
+    if (this.viewMode !== 'temperature') {
+      const layer = (own: ViewMode, draw: () => void): void => {
+        ctx.save();
+        if (technical && this.viewMode !== own) ctx.globalAlpha = 0.25;
+        draw();
+        ctx.restore();
+      };
+      layer('fluid', () => this.drawPipes(sim, camera, now));
+      layer('mechanic', () => this.drawShafts(sim, camera));
+      layer('electric', () => this.drawWires(sim, camera, now));
+    }
+    this.drawComponents(sim, camera, now, false);
+    if (veiled) {
+      // Material vor der Technik: nur über Technikzellen, halbdurchsichtig
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.veil, o.x, o.y, grid.width * z, grid.height * z);
+    }
+    this.drawComponents(sim, camera, now, true);
     // Weltgrenze (geschlossener Rand)
     ctx.strokeStyle = '#3a4350';
     ctx.lineWidth = 1;
     ctx.strokeRect(o.x - 0.5, o.y - 0.5, grid.width * z + 1, grid.height * z + 1);
-    const now = performance.now() / 1000;
-    this.advanceSpin(sim, now);
-    if (this.viewMode !== 'temperature') {
-      this.drawWires(sim, camera, now);
-      this.drawShafts(sim, camera);
-    }
-    this.drawComponents(sim, camera, now);
     this.drawPreview(camera, preview, sim);
   }
 
@@ -190,10 +237,200 @@ export class Renderer {
   wireFlows(sim: Simulation): WireFlows {
     const key = `${sim.electric.rebuilds}:${sim.electric.solves}:${sim.tick}:${sim.components.length}`;
     if (!this.flows || key !== this.flowsKey) {
-      this.flows = computeWireFlows(sim.grid, sim.registry, sim.electric, sim.components, sim.catalog);
+      this.flows = computeWireFlows(sim.el, sim.registry, sim.electric, sim.components, sim.catalog);
       this.flowsKey = key;
     }
     return this.flows;
+  }
+
+  /**
+   * Schleier: Farbe des Vordergrunds über Technikzellen. Wasser und Öl lassen die Technik
+   * leicht flimmernd durchscheinen, feste Stoffe nur schwach; beim Bauen (xray) deutlich.
+   * Gibt false zurück, wenn es keine Technik gibt.
+   */
+  private fillVeil(sim: Simulation): boolean {
+    const { el, mech, grid } = sim;
+    const reg = this.registry;
+    const v = this.veilPixels;
+    const W = grid.width;
+    const air = reg.airId;
+    let any = false;
+    for (let i = 0; i < grid.size; i++) {
+      if (el.mass[i] === 0 && mech.mass[i] === 0) {
+        v[i] = 0;
+        continue;
+      }
+      any = true;
+      const m = grid.material[i]!;
+      if (m === air) {
+        v[i] = 0;
+        continue;
+      }
+      const ph = reg.phase[m]!;
+      let a = 0.86;
+      if (ph === PHASE_GAS) a = 0.3;
+      else if (ph === PHASE_LIQUID) {
+        const x = i % W;
+        const y = (i - x) / W;
+        a = 0.5 + 0.09 * Math.sin(x * 0.9 + y * 1.7 + sim.tick * 0.12) + 0.05 * Math.sin(x * 0.4 - sim.tick * 0.07);
+      }
+      if (this.xray) a = Math.min(a, 0.3);
+      v[i] = ((this.pixels[i]! & 0xffffff) | (Math.round(a * 255) << 24)) >>> 0;
+    }
+    if (any) this.vctx.putImageData(this.veilImage, 0, 0);
+    return any;
+  }
+
+  /** Übersicht (kleiner Zoom): Technikzellen als Pixel; Rohre zeigen ihren Inhalt. */
+  private fillTech(sim: Simulation, pick: (i: number) => boolean): void {
+    const { el, mech, content } = sim;
+    for (let i = 0; i < el.size; i++) {
+      if ((el.mass[i] === 0 && mech.mass[i] === 0) || !pick(i)) continue;
+      const g = el.mass[i]! > 0 ? el : mech;
+      let c = this.lut[(g.material[i]! << 8) | g.variant[i]!]!;
+      if (g === mech && content.mass[i]! > 0 && content.material[i] !== this.registry.airId) c = mix(c, this.lut[(content.material[i]! << 8) | content.variant[i]!]!, 0.6);
+      this.pixels[i] = c;
+    }
+  }
+
+  private fillFluid(sim: Simulation, pixels: boolean): void {
+    let pmax = 0;
+    for (const p of sim.fluid.nodeP) if (Number.isFinite(p)) pmax = Math.max(pmax, Math.abs(p));
+    this.lastPmax = pmax;
+    if (!pixels) return;
+    for (let i = 0; i < sim.grid.size; i++) {
+      const n = sim.fluid.cellNode[i]!;
+      if (n < 0) continue;
+      const [r, g, b] = this.pressureColor(sim, n);
+      this.pixels[i] = rgba(r, g, b);
+    }
+  }
+
+  private pressureColor(sim: Simulation, node: number): [number, number, number] {
+    const p = sim.fluid.nodeP[node]!;
+    if (!Number.isFinite(p)) return [120, 124, 130];
+    return lerp(PRESSURE_STOPS, this.lastPmax > 1 ? p / this.lastPmax : 0);
+  }
+
+  /** Außenzellen von Bauteilanschlüssen einer Art → Portzellen, die zu ihnen zeigen. */
+  private portLinks(sim: Simulation, kind: PortKind): Map<number, number[]> {
+    const g = sim.grid;
+    const out = new Map<number, number[]>();
+    for (const c of sim.components) {
+      const def = sim.catalog.def(c.key);
+      for (const p of ports(def, c)) {
+        if (p.kind !== kind) continue;
+        for (const [ox, oy] of p.outward) {
+          if (!g.inBounds(ox, oy)) continue;
+          const o = g.index(ox, oy);
+          const list = out.get(o) ?? [];
+          list.push(g.index(p.cell[0], p.cell[1]));
+          out.set(o, list);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Rohre ab DETAIL_ZOOM: Rohrwand mit sichtbarem Inhalt, Ring an offenen Enden (rot = versperrt).
+   * In der Fluidansicht zeigt die Wand den Druck und laufende Punkte den Durchfluss.
+   */
+  private drawPipes(sim: Simulation, camera: Camera, now: number): void {
+    const z = camera.zoom;
+    const f = sim.fluid;
+    if (z < DETAIL_ZOOM || f.pipeCount === 0) return;
+    const W = sim.grid.width;
+    const H = sim.grid.height;
+    const view = this.viewMode === 'fluid';
+    const [x0, y0, x1, y1] = this.visibleRange(camera, W, H);
+    const links = this.portLinks(sim, 'fluid');
+    const isPipe = (i: number): boolean => f.cellNode[i]! >= 0;
+    const ctr = (i: number): { x: number; y: number } => {
+      const x = i % W;
+      return camera.worldToScreen(x + 0.5, (i - x) / W + 0.5);
+    };
+    const wall = new Map<string, Path2D>();
+    const inner = new Map<string, Path2D>();
+    const open = new Path2D();
+    const shut = new Path2D();
+    const dots = new Path2D();
+    const path = (m: Map<string, Path2D>, k: string): Path2D => {
+      let p = m.get(k);
+      if (!p) m.set(k, (p = new Path2D()));
+      return p;
+    };
+    const rw = z * 0.42;
+    const ri = z * 0.27;
+    const rd = Math.max(1.3, z * 0.11);
+    const dot = (a: { x: number; y: number }, b: { x: number; y: number }, q: number): void => {
+      if (!Number.isFinite(q) || Math.abs(q) < 1e-9) return;
+      let ph = (now * flowSpeed(Math.abs(q) * 1e6)) % 1;
+      if (q < 0) ph = 1 - ph;
+      const px = a.x + (b.x - a.x) * ph;
+      const py = a.y + (b.y - a.y) * ph;
+      dots.moveTo(px + rd, py);
+      dots.arc(px, py, rd, 0, Math.PI * 2);
+    };
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * W + x;
+        if (!isPipe(i)) continue;
+        const c = ctr(i);
+        const [r, g, b] = view ? this.pressureColor(sim, f.cellNode[i]!) : [150, 162, 172];
+        const pw = path(wall, `rgb(${r | 0},${g | 0},${b | 0})`);
+        const m = sim.content.material[i]!;
+        const col = this.registry.get(m).color;
+        const pi = path(inner, m === this.registry.airId ? 'rgb(24,28,34)' : `rgb(${col.join(',')})`);
+        const arm = (p: Path2D, dx: number, dy: number, w: number): void => {
+          const h = z / 2;
+          p.rect(dx < 0 ? c.x - h : dx > 0 ? c.x : c.x - w, dy < 0 ? c.y - h : dy > 0 ? c.y : c.y - w, dx !== 0 ? h : 2 * w, dy !== 0 ? h : 2 * w);
+        };
+        const dirs: [number, number][] = [];
+        if (x > 0 && isPipe(i - 1)) dirs.push([-1, 0]);
+        if (x < W - 1 && isPipe(i + 1)) dirs.push([1, 0]);
+        if (y > 0 && isPipe(i - W)) dirs.push([0, -1]);
+        if (y < H - 1 && isPipe(i + W)) dirs.push([0, 1]);
+        for (const pc of links.get(i) ?? []) dirs.push([(pc % W) - x, Math.floor(pc / W) - y]);
+        for (const [p, w] of [[pw, rw], [pi, ri]] as const) {
+          p.rect(c.x - w, c.y - w, 2 * w, 2 * w);
+          for (const [dx, dy] of dirs) arm(p, dx, dy, w);
+        }
+        const s = f.openState[i]!;
+        if (s !== 0) {
+          const q = s === 1 ? open : shut;
+          q.moveTo(c.x + ri, c.y);
+          q.arc(c.x, c.y, ri, 0, Math.PI * 2);
+        }
+        if (view) {
+          if (x < W - 1) dot(c, ctr(i + 1), f.flowRight[i]!);
+          if (y < H - 1) dot(c, ctr(i + W), f.flowDown[i]!);
+        }
+      }
+    }
+    if (view) {
+      for (const c of sim.components) {
+        const res = f.results.get(c.id);
+        if (!res) continue;
+        const cells = footprint(sim.catalog.def(c.key), c);
+        const [a, , b] = cells;
+        dot(camera.worldToScreen(a![0] + 0.5, a![1] + 0.5), camera.worldToScreen(b![0] + 0.5, b![1] + 0.5), res.q);
+      }
+    }
+    const ctx = this.ctx;
+    for (const set of [wall, inner]) {
+      for (const [color, p] of set) {
+        ctx.fillStyle = color;
+        ctx.fill(p);
+      }
+    }
+    ctx.lineWidth = Math.max(1, z * 0.1);
+    ctx.strokeStyle = '#e6edf3';
+    ctx.stroke(open);
+    ctx.strokeStyle = '#ff5050';
+    ctx.stroke(shut);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill(dots);
   }
 
   /** Führt die dargestellten Drehwinkel nach; steht bei Pause still, weil sich dann nichts dreht. */
@@ -229,7 +466,6 @@ export class Renderer {
         portLinks.set(g.index(ox, oy), list);
       }
     }
-    const bg = new Path2D();
     const rod = new Path2D();
     const light = new Path2D();
     const grooves: { p: Path2D; a: number }[] = [];
@@ -241,7 +477,6 @@ export class Renderer {
         const n = cs[i]!;
         if (n < 0) continue;
         const s = camera.worldToScreen(x, y);
-        bg.rect(s.x, s.y, z, z);
         const cx = s.x + z / 2;
         const cy = s.y + z / 2;
         let marks = byNode.get(n);
@@ -279,8 +514,6 @@ export class Renderer {
     }
     const ctx = this.ctx;
     ctx.save();
-    ctx.fillStyle = 'rgba(12,14,18,0.72)';
-    ctx.fill(bg);
     ctx.fillStyle = '#8b97a5';
     ctx.fill(rod);
     ctx.strokeStyle = 'rgba(255,255,255,0.28)';
@@ -311,7 +544,7 @@ export class Renderer {
   private drawWires(sim: Simulation, camera: Camera, now: number): void {
     const z = camera.zoom;
     if (z < DETAIL_ZOOM) return;
-    const g = sim.grid;
+    const g = sim.el;
     const reg = this.registry;
     const W = g.width;
     const elec = this.viewMode === 'electric';
@@ -319,22 +552,10 @@ export class Renderer {
     const [x0, y0, x1, y1] = this.visibleRange(camera, W, g.height);
     const isWire = (i: number): boolean => g.comp[i] === 0 && reg.conductor[g.material[i]!] === 1;
     // Port-Anschlusszellen: Leitungszelle → Portzellen, die zu ihr zeigen
-    const portLinks = new Map<number, number[]>();
-    for (const c of sim.components) {
-      for (const p of ports(sim.catalog.def(c.key), c)) {
-        if (p.kind !== 'el') continue;
-        for (const [ox, oy] of p.outward) {
-          if (!g.inBounds(ox, oy)) continue;
-          const o = g.index(ox, oy);
-          const list = portLinks.get(o) ?? [];
-          list.push(g.index(p.cell[0], p.cell[1]));
-          portLinks.set(o, list);
-        }
-      }
-    }
+    const portLinks = this.portLinks(sim, 'el');
     const paths = new Map<string, Path2D>();
     const dots = new Map<string, Path2D>();
-    const bg = new Path2D();
+    const casing = new Path2D();
     const lw = Math.max(1.5, z * 0.3);
     const ctr = (i: number): { x: number; y: number } => {
       const x = i % W;
@@ -361,14 +582,14 @@ export class Renderer {
           path = new Path2D();
           paths.set(color, path);
         }
-        const s0 = camera.worldToScreen(x, y);
-        bg.rect(s0.x, s0.y, z, z);
         const c0 = ctr(i);
         let deg = 0;
         const link = (j: number): void => {
           const c1 = ctr(j);
           path.moveTo(c0.x, c0.y);
           path.lineTo((c0.x + c1.x) / 2, (c0.y + c1.y) / 2);
+          casing.moveTo(c0.x, c0.y);
+          casing.lineTo((c0.x + c1.x) / 2, (c0.y + c1.y) / 2);
         };
         if (x > 0 && isWire(i - 1)) (link(i - 1), deg++);
         if (x < W - 1 && isWire(i + 1)) (link(i + 1), deg++);
@@ -392,10 +613,12 @@ export class Renderer {
     }
     const ctx = this.ctx;
     ctx.save();
-    ctx.fillStyle = 'rgba(12,14,18,0.72)';
-    ctx.fill(bg);
-    ctx.lineWidth = lw;
+    // Dunkler Saum trennt die Leitung von hellem Material und Rohren dahinter
+    ctx.strokeStyle = 'rgba(12,14,18,0.8)';
+    ctx.lineWidth = lw * 1.7;
     ctx.lineCap = 'butt';
+    ctx.stroke(casing);
+    ctx.lineWidth = lw;
     for (const [color, path] of paths) {
       ctx.strokeStyle = color;
       ctx.stroke(path);
@@ -439,11 +662,10 @@ export class Renderer {
     ctx.restore();
   }
 
-  private fillElectric(sim: Simulation): void {
+  private fillElectric(sim: Simulation, pixels: boolean): void {
     const grid = sim.grid;
     const el = sim.electric;
     const px = this.pixels;
-    const lut = this.lut;
     let vmax = 0;
     let hasRef = false;
     for (let n = 0; n < el.nodeCount; n++) {
@@ -455,13 +677,13 @@ export class Renderer {
     const scale = vmax > 1e-9 ? vmax : 1;
     this.lastVmax = vmax;
     this.lastHasReference = hasRef;
+    if (!pixels) return;
     const neutral = rgba(205, 170, 90);
     const invalid = rgba(220, 40, 200);
     for (let i = 0; i < grid.size; i++) {
       const n = el.cellNode[i]!;
-      if (n < 0) {
-        px[i] = mix(lut[(grid.material[i]! << 8) | grid.variant[i]!]!, 0xff0a0c0f, 0.7);
-      } else if (el.nodeValid[n] === 0) {
+      if (n < 0) continue;
+      if (el.nodeValid[n] === 0) {
         px[i] = invalid;
       } else if (el.nodeRef[n] === 1) {
         const [r, g, b] = lerp(POTENTIAL_STOPS, el.nodeV[n]! / scale);
@@ -472,17 +694,20 @@ export class Renderer {
     }
   }
 
-  private drawComponents(sim: Simulation, camera: Camera, now: number): void {
+  /** Bauteile: erst Gehäuse und Symbol (hinter dem Material), mit top = true Anschlüsse, Warnungen und Messwerte. */
+  private drawComponents(sim: Simulation, camera: Camera, now: number, top: boolean): void {
     if (sim.components.length === 0) return;
     const ctx = this.ctx;
     const z = camera.zoom;
     const elec = this.viewMode === 'electric';
     const mechView = this.viewMode === 'mechanic';
+    const fluidView = this.viewMode === 'fluid';
     const temp = this.viewMode === 'temperature';
     const detail = z >= DETAIL_ZOOM;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    const placed: { x: number; y: number; w: number }[] = [];
     for (const c of sim.components) {
       const def = sim.catalog.def(c.key);
       const cells = footprint(def, c);
@@ -500,7 +725,7 @@ export class Renderer {
       const res = sim.electric.results.get(c.id);
       const lit = def.model === 'lamp' && res && !c.broken ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : 0;
       const hot = def.model === 'heater' && res && !c.broken ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : 0;
-      if (lit > 0.02) {
+      if (!top && lit > 0.02) {
         const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * (0.5 + lit));
         grad.addColorStop(0, `rgba(255,236,150,${0.55 * lit})`);
         grad.addColorStop(1, 'rgba(255,236,150,0)');
@@ -510,7 +735,9 @@ export class Renderer {
         ctx.fill();
       }
       const [cr, cg, cb] = def.color;
-      if (!detail) {
+      if (top) {
+        // nur Beschriftung und Anschlüsse
+      } else if (!detail) {
         if (!temp) {
           ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
           ctx.fillRect(a.x, a.y, w, h);
@@ -558,7 +785,7 @@ export class Renderer {
         const sn = sim.electric.shaftNodesOf(c.id) ?? [];
         sn.forEach((node, side) => {
           const a = (this.spin[node] ?? 0) * 2 * Math.PI;
-          const mx = sn.length === 2 ? (side === 0 ? 5 : 25) : def.model === 'machine' || def.model === 'drive' || def.model === 'mload' ? 15 : 24;
+          const mx = sn.length === 2 ? (side === 0 ? 5 : 25) : def.model === 'pump' || def.model === 'machine' || def.model === 'drive' || def.model === 'mload' ? 15 : 24;
           const mr = mx === 15 ? 4.5 : 2.6;
           ctx.fillStyle = '#7fd4ff';
           ctx.beginPath();
@@ -567,7 +794,7 @@ export class Renderer {
         });
         ctx.restore();
       }
-      if (c.broken) {
+      if (top && c.broken) {
         ctx.strokeStyle = '#ff5050';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -579,14 +806,21 @@ export class Renderer {
       }
       // Ports: grün verbunden, orange offen
       const conn = res?.connected ?? [];
-      if (def.length === 3) {
+      if (top && def.length === 3) {
         ports(def, c).forEach((p, k) => {
           const o = p.outward[0]!;
           const m = camera.worldToScreen((p.cell[0] + o[0]) / 2 + 0.5, (p.cell[1] + o[1]) / 2 + 0.5);
           ctx.fillStyle = conn[k] ? '#5fd38d' : '#f0a030';
           const pr = Math.max(1.5, Math.min(4, z * 0.22));
           if (p.kind === 'mech') ctx.fillRect(m.x - pr, m.y - pr, 2 * pr, 2 * pr);
-          else {
+          else if (p.kind === 'fluid') {
+            ctx.beginPath();
+            ctx.moveTo(m.x, m.y - 1.4 * pr);
+            ctx.lineTo(m.x + 1.4 * pr, m.y);
+            ctx.lineTo(m.x, m.y + 1.4 * pr);
+            ctx.lineTo(m.x - 1.4 * pr, m.y);
+            ctx.fill();
+          } else {
             ctx.beginPath();
             ctx.arc(m.x, m.y, pr, 0, Math.PI * 2);
             ctx.fill();
@@ -594,7 +828,7 @@ export class Renderer {
         });
       }
       // Strom durch das Bauteil (Elektrikansicht): laufende Punkte von A nach B
-      if (elec && detail && res && res.status !== 'invalid' && def.length === 3 && Math.abs(res.i) > 1e-6) {
+      if (!top && elec && detail && res && res.status !== 'invalid' && def.length === 3 && Math.abs(res.i) > 1e-6) {
         const rd = Math.max(1.3, z * 0.11);
         let ph = (now * flowSpeed(Math.abs(res.i))) % 1;
         if (res.i < 0) ph = 1 - ph;
@@ -611,8 +845,13 @@ export class Renderer {
         ctx.fill();
       }
       // Messwerte
+      if (!top) continue;
+      const fl = isFluidModel(def.model) ? sim.fluid.results.get(c.id) : undefined;
       let label: string | null = null;
-      if (def.model === 'voltmeter') label = res && res.reading !== null ? `${fmt(res.reading)} V` : '— V';
+      if (fl && def.model === 'pipegauge') label = `${formatPressure((fl.pa + fl.pb) / 2)} · ${formatFlow(fl.q)}`;
+      else if (fl && def.model === 'tank') label = formatPressure(fl.pTank ?? NaN);
+      else if (fl && fluidView) label = formatFlow(fl.q);
+      else if (def.model === 'voltmeter') label = res && res.reading !== null ? `${fmt(res.reading)} V` : '— V';
       else if (def.model === 'ammeter') label = res && res.reading !== null && res.status !== 'invalid' ? `${fmt(res.reading)} A` : '— A';
       else if (mechView && res && shaftSides(def.model) > 0) {
         const n = c.omega.map((w) => `${Math.round(w / RPM)}`);
@@ -621,7 +860,11 @@ export class Renderer {
       if (label && z >= 3) {
         ctx.font = '600 11px ui-monospace, Menlo, monospace';
         const tw = ctx.measureText(label).width + 6;
-        const ly = a.y - 9;
+        let ly = a.y - 9;
+        const hits = (y: number): boolean => placed.some((r) => Math.abs(r.x - cx) < (r.w + tw) / 2 + 2 && Math.abs(r.y - y) < 15);
+        // Nachbarbeschriftung nicht überdecken: unter das Bauteil ausweichen
+        if (hits(ly) && !hits(b.y + 9)) ly = b.y + 9;
+        placed.push({ x: cx, y: ly, w: tw });
         ctx.fillStyle = 'rgba(10,12,15,0.85)';
         ctx.fillRect(cx - tw / 2, ly - 7, tw, 14);
         ctx.fillStyle = res?.status === 'invalid' ? '#ff80e0' : '#e6edf3';
@@ -734,7 +977,7 @@ export class Renderer {
           ctx.strokeRect(s.x + 0.5, s.y + 0.5, z - 1, z - 1);
         }
         for (const port of ports(def, p)) {
-          ctx.fillStyle = port.kind === 'mech' ? '#7fd4ff' : '#5fd38d';
+          ctx.fillStyle = port.kind === 'mech' ? '#7fd4ff' : port.kind === 'fluid' ? '#6aa8ff' : '#5fd38d';
           for (const o of port.outward) {
             const s = camera.worldToScreen(o[0] + 0.5, o[1] + 0.5);
             ctx.beginPath();

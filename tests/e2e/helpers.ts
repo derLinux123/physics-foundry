@@ -16,6 +16,8 @@ type HookFn =
   | 'viewMode'
   | 'surfaceCooling'
   | 'components'
+  | 'fluidResult'
+  | 'eraseTech'
   | 'componentResult'
   | 'view'
   | 'wireFlow'

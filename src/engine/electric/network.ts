@@ -1,4 +1,4 @@
-import { AMMETER_RESISTANCE, FUSE_RESISTANCE, GEAR_COMPLIANCE, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
+import { AMMETER_RESISTANCE, FUSE_RESISTANCE, GEAR_COMPLIANCE, PUMP_FRICTION, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
 import type { WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 import { solveLinear } from './linear';
@@ -23,6 +23,16 @@ export interface ElectricTotals {
 }
 
 export const noTotals = (): ElectricTotals => ({ supplyW: 0, batteryW: 0, lossW: 0, driveW: 0, frictionW: 0 });
+
+/**
+ * Rückwirkung des Fluidnetzes auf die Pumpenwellen (Reihenfolge comps):
+ * Moment auf Welle i = −(a[i] + Σ B[i][j]·ω[j]). B ist positiv semidefinit.
+ */
+export interface PumpCoupling {
+  comps: number[];
+  a: number[];
+  B: number[][];
+}
 
 /** Zusammenhängende starre Welle (Zellen und Bauteile) mit gemeinsamer Drehzahl. */
 export interface ShaftNode {
@@ -108,7 +118,8 @@ export class ElectricNetwork {
     this.cellShaft = new Int32Array(size).fill(-1);
   }
 
-  rebuild(g: WorldGrid, reg: MaterialRegistry, comps: readonly ComponentInstance[], cat: ComponentCatalog): void {
+  /** g: Elektrik-Ebene (Leitungen), m: Ebene der Wellen und Rohre. */
+  rebuild(g: WorldGrid, m: WorldGrid, reg: MaterialRegistry, comps: readonly ComponentInstance[], cat: ComponentCatalog): void {
     this.rebuilds++;
     const W = g.width;
     const H = g.height;
@@ -116,7 +127,7 @@ export class ElectricNetwork {
     const cs = this.cellShaft;
     // 1. Regionen (4er-Nachbarschaft) aus Leitern bzw. Wellenzellen
     const regions = floodRegions(g, reg.conductor, cn);
-    const shaftRegions = floodRegions(g, reg.shaft, cs);
+    const shaftRegions = floodRegions(m, reg.shaft, cs);
     // 2. Union-Find: Regionen, Port-Anschlüsse, gemeinsame Masse
     const parent: number[] = [];
     for (let r = 0; r < regions; r++) parent.push(r);
@@ -167,6 +178,11 @@ export class ElectricNetwork {
       const conn: boolean[] = [];
       for (const rec of recs) {
         let connected = false;
+        if (rec.kind === 'fluid') {
+          // Rohre löst das Fluidnetz; hier nur der Anschlussstatus.
+          conn.push(rec.outward.some((o) => (m.comp[o] === 0 ? reg.pipe[m.material[o]!] === 1 : (byCell.get(o) ?? []).some((q) => q.kind === 'fluid' && q.outward.includes(rec.cell)))));
+          continue;
+        }
         const map = rec.kind === 'el' ? cn : cs;
         const base = rec.kind === 'el' ? 0 : SHAFT0;
         for (const o of rec.outward) {
@@ -187,8 +203,8 @@ export class ElectricNetwork {
       }
       if (shaftSides(def.model) === 1) {
         // Durchgehende Welle: beide Wellenenden drehen gemeinsam.
-        const m = recs.filter((q) => q.kind === 'mech');
-        for (let k = 1; k < m.length; k++) union(m[0]!.elem, m[k]!.elem);
+        const ends = recs.filter((q) => q.kind === 'mech');
+        for (let k = 1; k < ends.length; k++) union(ends[0]!.elem, ends[k]!.elem);
       }
       this.portConnected.set(comp.id, conn);
     }
@@ -235,9 +251,9 @@ export class ElectricNetwork {
     for (const { comp, def, recs } of compPorts) {
       const sides = shaftSides(def.model);
       if (sides === 0) continue;
-      const m = recs.filter((q) => q.kind === 'mech').slice(0, sides).map((q) => shaft(q.elem));
-      m.forEach((n, side) => this.shafts[n]!.members.push({ comp, def, side: side as 0 | 1 }));
-      this.mechNodes.set(comp.id, m);
+      const nodes = recs.filter((q) => q.kind === 'mech').slice(0, sides).map((q) => shaft(q.elem));
+      nodes.forEach((n, side) => this.shafts[n]!.members.push({ comp, def, side: side as 0 | 1 }));
+      this.mechNodes.set(comp.id, nodes);
     }
     this.shaftOmega = new Float64Array(this.shafts.length);
     this.shaftNext = new Float64Array(this.shafts.length);
@@ -258,7 +274,7 @@ export class ElectricNetwork {
    * Löst das Netz für den aktuellen Bauteilzustand. dt dient nur der Prüfung, ob eine
    * Batterie im nächsten Tick genug Ladung hat; es wird nichts gebucht.
    */
-  solve(comps: readonly ComponentInstance[], cat: ComponentCatalog, dt: number): ElectricTotals {
+  solve(comps: readonly ComponentInstance[], cat: ComponentCatalog, dt: number, pumps: PumpCoupling | null = null): ElectricTotals {
     this.solves++;
     const modes = new Map<number, SourceMode>();
     const empty = new Set<number>();
@@ -280,7 +296,7 @@ export class ElectricNetwork {
       const m = cat.def(c.key).model;
       if (m === 'source') modes.set(c.id, 'cv');
     }
-    const run = (): ElectricTotals => this.solveOnce(comps, cat, modes, empty, mech, friction, gears, dt);
+    const run = (): ElectricTotals => this.solveOnce(comps, cat, modes, empty, mech, friction, gears, dt, pumps);
     let totals = run();
     let settled = false;
     for (let iter = 0; iter < MAX_MODE_ITERATIONS; iter++) {
@@ -364,6 +380,7 @@ export class ElectricNetwork {
       const model = cat.def(c.key).model;
       if (model === 'machine') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.friction!, role: 'loss' });
       else if (model === 'bearing') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
+      else if (model === 'pump') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: PUMP_FRICTION, role: 'loss' });
       if (c.broken) continue;
       if (model === 'brake' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
       else if (model === 'drive' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: v.rpm! * RPM, limit: v.maxTorque!, role: 'drive' });
@@ -383,6 +400,7 @@ export class ElectricNetwork {
     friction: ReadonlyMap<MechBranch, FrictionMode>,
     gears: ReadonlyMap<MechBranch, GearMode>,
     dt: number,
+    pumps: PumpCoupling | null,
   ): ElectricTotals {
     const S = this.shafts.length;
     const w0 = this.shaftOmega;
@@ -447,6 +465,7 @@ export class ElectricNetwork {
         case 'drive':
         case 'brake':
         case 'clutch':
+        case 'valve':
           status.set(c.id, c.closed ? 'ok' : 'open');
           break;
         default:
@@ -465,6 +484,10 @@ export class ElectricNetwork {
       if (br.kind === 'M') all.union(br.a, n + br.m);
     }
     for (const br of mech) if (br.kind !== 'D' && br.q >= 0) all.union(n + br.p, n + br.q);
+    const pumpShaft = pumps ? pumps.comps.map((id) => this.mechNodes.get(id)![0]!) : [];
+    pumps?.B.forEach((row, i) => row.forEach((v, j) => {
+      if (v !== 0) all.union(n + pumpShaft[i]!, n + pumpShaft[j]!);
+    }));
     interface Group {
       nodes: number[];
       shafts: number[];
@@ -586,6 +609,14 @@ export class ElectricNetwork {
           }
         }
       }
+      pumps?.B.forEach((row, i) => {
+        const m = widx.get(pumpShaft[i]!);
+        if (m === undefined) return;
+        addRhs(m, -pumps.a[i]!);
+        row.forEach((v, j) => {
+          if (v !== 0) add(m, widx.get(pumpShaft[j]!)!, v);
+        });
+      });
       zb.forEach((br, k) => {
         const row = zRow + k;
         const p = widx.get(br.p)!;
@@ -602,6 +633,7 @@ export class ElectricNetwork {
         for (const k of gr.nodes) this.nodeValid[k] = 0;
         for (const br of gr.branches) status.set(br.comp, 'invalid');
         for (const br of gr.mech) status.set(br.comp, 'invalid');
+        pumpShaft.forEach((s, i) => gr.shafts.includes(s) && status.set(pumps!.comps[i]!, 'invalid'));
         continue;
       }
       for (const [k, j] of idx) V[k] = j >= 0 ? x[j]! : 0;
@@ -669,6 +701,12 @@ export class ElectricNetwork {
         } else {
           i += vCurrent.get(br) ?? 0;
         }
+      }
+      const pk = pumps ? pumps.comps.indexOf(c.id) : -1;
+      if (pk >= 0) {
+        const T = -pumps!.B[pk]!.reduce((s, v, j) => s + v * W1[pumpShaft[j]!]!, pumps!.a[pk]!);
+        res.torque += T;
+        res.mech += T * W1[pumpShaft[pk]!]!;
       }
       if (def.model === 'battery') heat = i * i * c.params.internalResistance!; // Thevenin-Verlust, nicht Norton
       for (const br of mechByComp.get(c.id) ?? []) {

@@ -1,4 +1,4 @@
-# Material- und Bauteilkatalog (M3)
+# Material- und Bauteilkatalog (M5)
 
 Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Seit M2 sind Dichte, Bewegung, Wärmekapazität c und Wärmeleitfähigkeit λ wirksam. Elektrisch wirkt seit M3 nur der Tag `conductor` (ideale Leitung); ρₑ ist hinterlegt, wird aber noch nicht genutzt.
 
@@ -23,6 +23,7 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 | 16 | `housing` | Bauteilgehäuse | fest | 1500 | 900 | 1,0 | 1e14 | nicht in der Palette; Zellen eines Bauteils, nehmen dessen Verlustwärme auf |
 | 17 | `cable` | Kabel | fest | 415 | 800 | 6 | 1,7e-8 | **elektrischer Leiter**; gemittelte Zelle aus Kupferader 1,5 mm² + Mantel, leitet kaum Wärme; Standard des Werkzeugs „Verbinden“ |
 | 18 | `shaft` | Welle | fest | 7900 | 500 | 15 | 7e-7 | Edelstahl Ø 1 cm; überträgt Drehung (Tag `shaft`), gilt nicht als elektrischer Leiter |
+| 19 | `pipe` | Rohr | fest | 1340 | 385 | 60 | – | Rohrwand über die Zelle gemittelt (Tag `pipe`); der Inhalt liegt im Raster `content` |
 
 Alle anderen Stoffe werden mit 20 °C gezeichnet. Phasenübergänge sind beidseitig gespiegelt hinterlegt (`transitions.above`/`below`); die Registry prüft Übereinstimmung von Temperatur, Ziel und latenter Wärme.
 
@@ -42,6 +43,21 @@ Quelle: `src/content/components/index.ts`. Länge 3 Zellen; Port A links, Port B
 | `voltmeter` | Voltmeter | ideal, misst V(B) − V(A) | – | 127 °C |
 | `ammeter` | Amperemeter | 1 mΩ, misst I von A nach B | – | 127 °C |
 | `ground` | Masse | 1×1, Bezug 0 V, verbindet in alle 4 Richtungen | – | 1727 °C |
+
+### Rohre (M5)
+
+Port A links, Port B rechts (Drehung 0), Anschlüsse rautenförmig.
+
+| Schlüssel | Name | Parameter (Standard) | zerstört ab |
+|---|---|---|---|
+| `pump` | Pumpe (Wellenanschluss quer zur Mitte) | 1 cm³/U, 100 kPa bei 1500 U/min, J 0,001 kg·m² | 147 °C |
+| `valve` | Ventil | Öffnung 100 % | 427 °C |
+| `checkvalve` | Rückschlagventil | – | 427 °C |
+| `relief` | Überdruckventil | 50 kPa | 427 °C |
+| `tank` | Druckbehälter | 300 cm³ | 427 °C |
+| `pipegauge` | Druck-/Durchflussmesser | – | 227 °C |
+
+Die mechanischen Bauteile (M4) stehen in `src/content/components/index.ts`.
 
 ## Neues Material hinzufügen
 

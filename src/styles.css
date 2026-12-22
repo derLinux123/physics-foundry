@@ -797,7 +797,7 @@ td.bad {
   }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 400px) {
   .topbar {
     gap: 2px;
     padding-left: 2px;
@@ -928,4 +928,16 @@ td.bad {
   height: 16px;
   vertical-align: -3px;
   margin-right: 4px;
+}
+
+/* --- Fluidansicht --- */
+.legend-labels span {
+  white-space: nowrap;
+}
+
+/* Schmale Schirme: Größenregler nur zeigen, wenn das Werkzeug ihn nutzt */
+@media (max-width: 540px) {
+  .size-control.disabled {
+    display: none;
+  }
 }

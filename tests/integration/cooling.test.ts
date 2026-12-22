@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from '../../src/engine/core/simulation';
 import { deserializeWorld, serializeWorldToString } from '../../src/engine/serialization/save';
-import { box, place } from '../fixtures/scenes';
+import { box, celsius, place } from '../fixtures/scenes';
 
-const C = (sim: Simulation, x: number, y: number): number => sim.grid.temperature[sim.grid.index(x, y)]! - 273.15;
+const C = celsius;
 
 function cooled(w = 48, h = 32, on = true): Simulation {
   return new Simulation({ width: w, height: h, seed: 7, settings: { surfaceCooling: on } });
@@ -81,7 +81,7 @@ describe('Oberflächenkühlung', () => {
     // Stab aus 11 Zellen, Enden per Werkzeug auf 100 °C / 20 °C gehalten, 30 s lang.
     const flux = (material: string): number => {
       const sim = cooled(40, 16, false);
-      sim.enqueue({ kind: 'stroke', material, diameter: 1, x0: 2, y0: 8, x1: 12, y1: 8 });
+      sim.enqueue({ kind: 'stroke', material, layer: 'el', diameter: 1, x0: 2, y0: 8, x1: 12, y1: 8 });
       sim.flushCommands();
       for (let k = 0; k < 900; k++) {
         sim.enqueue({ kind: 'heat', diameter: 1, x0: 2, y0: 8, x1: 2, y1: 8, deltaK: 100 - C(sim, 2, 8) });

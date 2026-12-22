@@ -1,4 +1,4 @@
-# Simulationsregeln (M4)
+# Simulationsregeln (M5)
 
 Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
@@ -32,7 +32,7 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 
 ## Schrittreihenfolge
 
-1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Elektrisches Netz und Wellen (gekoppelt) · 6. Wärmeleitung inkl. Phasenwechsel · 7. Bestand/Bilanz.
+1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Elektrisches Netz, Wellen und Fluidnetz (gekoppelt), Rohrinhalt bewegen · 6. Wärmeleitung inkl. Phasenwechsel · 7. Bestand/Bilanz.
 
 ## Wärme
 
@@ -43,6 +43,8 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 **Energie zuführen** (`addEnergy`). Unterhalb eines Übergangs steigt T mit ΔT = ΔE/(m·c). Erreicht T die Übergangstemperatur, füllt sich q bei konstanter Temperatur; ist q ≥ m · L, wandelt die Zelle in das Zielmaterial um (gleiche Masse, gleiche Enthalpie) und überschüssige Energie erwärmt weiter. Abkühlen verläuft spiegelbildlich (q leert sich zuerst). Dadurch kein Flackern am Siedepunkt.
 
 **Leitung.** Für jedes Paar orthogonaler Nachbarn a, b: Leitwert G = K · d · 2λₐλ_b/(λₐ+λ_b) mit K = 200 (Modellbeschleunigung) und d = 1 cm. Fluss P = G · (Tₐ − T_b) · Δt, begrenzt auf 25 % der Energie, die beide Zellen auf ihre gemeinsame Mischtemperatur bringen würde. Alle Flüsse werden aus den Temperaturen zu Tickbeginn berechnet und dann gemeinsam gebucht (reihenfolgeunabhängig, kein Überschwingen).
+
+**Ebenen.** Eine Technikzelle und das Material davor bilden ein Paar mit 4-facher Fläche (`MODEL.contactFaces`), ebenso Rohrwand und Rohrinhalt. Innerhalb einer Ebene gilt die normale Leitung; Wellen und Rohre neben einem Bauteil leiten in dessen Gehäuse. Oberflächenkühlung wirkt auf Technik nur, wo Gas davor steht.
 
 **Oberflächenkühlung.** In neuen Welten an (Weltmenü): jede nicht gasförmige Zelle verliert je Tick q = 2·d²·h·(T − T_U)·Δt mit h = MODEL.surfaceHeatTransfer = 200 W/(m²·K), T_U = 20 °C, begrenzt wie ein Paarfluss (Überschwingschutz). Gase: kein Oberflächenverlust. Summe als „Oberflächen“ gebucht. Ältere Spielstände ohne Angabe laden mit Kühlung.
 
@@ -64,7 +66,7 @@ Abschrecken von Lava (Wasser verdampft, Lava erstarrt), Löschen (Wasser entzieh
 ## Elektrik (Gleichstrom)
 
 **Topologie** (`ElectricNetwork.rebuild`, nur nach Änderungen an Leitern oder Bauteilen):
-- Zusammenhängende Zellen mit Tag `conductor` (4er-Nachbarschaft, ohne Bauteilzellen) bilden je einen Knoten.
+- Zusammenhängende Zellen der Elektrik-Ebene mit Tag `conductor` (4er-Nachbarschaft, ohne Bauteilzellen) bilden je einen Knoten.
 - Ein zweipoliges Bauteil hat Port A an der ersten und Port B an der letzten Zelle. Ein Port verbindet sich mit der Außenzelle in Achsrichtung: ist sie Leiter, mit dessen Knoten; ist sie ein Port eines anderen Bauteils, der auf diesen Port zeigt, mit diesem Port (Bauteile Stoß an Stoß).
 - Masse (1×1) verbindet sich in alle vier Richtungen. Alle Massepunkte bilden gemeinsam den Bezugsknoten.
 
@@ -76,7 +78,7 @@ Abschrecken von Lava (Wasser verdampft, Lava erstarrt), Löschen (Wasser entzieh
 
 **Vorzeichen:** U = V(B) − V(A); I = Strom durch das Bauteil von A nach B; P = aufgenommene Leistung (negativ = Abgabe).
 
-**Eingriffe:** Platzieren ersetzt das Material der drei Zellen (extern gebucht) und ist auf freien, nicht von Bauteilen belegten Zellen innerhalb der Welt möglich. Pinsel, Linie, Füllen übermalen Bauteile nicht; der Radierer entfernt ein berührtes Bauteil vollständig. Eine geladene Batterie bringt ihre Ladung als externe Energie mit bzw. nimmt sie beim Entfernen mit.
+**Eingriffe:** Platzieren belegt drei Zellen beider Technik-Ebenen (dort liegende Leitungen, Wellen und Rohre werden ersetzt, das Material davor bleibt) und ist auf nicht von Bauteilen belegten Zellen innerhalb der Welt möglich. Der Radierer entfernt in Stellung „Technik“ ein berührtes Bauteil vollständig. Eine geladene Batterie bringt ihre Ladung als externe Energie mit bzw. nimmt sie beim Entfernen mit.
 
 ## Mechanik
 
@@ -89,6 +91,20 @@ Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω �
 - Alle Verluste (Reibung, Schlupf, Getriebe, Last, ½·J·Δω² des Verfahrens) werden Wärme in den Zellen.
 - Entfernen, Verschieben und Undo buchen Rotationsenergie als externen Eingriff.
 
+## Fluidnetz
+
+**Topologie.** Rohrzellen verbinden sich mit benachbarten Rohrzellen und mit Rohranschlüssen von Bauteilen. Eine Rohrzelle mit höchstens einer Verbindung ist ein offenes Ende zur Vordergrundzelle an derselben Stelle.
+
+**Kante** a → b: q = G·(p_a − p_b + ρ̄·g·(y_b − y_a)), G = 1/(R·(1 + |q|/q_t)) mit R = 1e6 Pa·s/m³ · relative Zähigkeit und q_t = 3e-5 m³/s. Fester oder granularer Inhalt sperrt.
+
+**Offenes Ende.** Außendruck = ρ·g·h der Flüssigkeit in und über der Zelle (Gasblasen bis 3 Zellen werden übersprungen, unter Decken wird bis 64 Zellen seitlich gesucht). Fester oder granularer Stoff davor sperrt. Angesaugt wird die Zelle davor oder Flüssigkeit bis 2 Zellen daneben oder darüber; an ihre Stelle tritt Umgebungsluft. Ausströmender Stoff schiebt den Inhalt bis zur nächsten Luftzelle weiter; gibt es keine, ist das Ende nur zum Ansaugen offen.
+
+**Bauteile.** Ventil: R/Öffnung². Rückschlagventil: nur A → B. Überdruckventil: ab p_A − p_B > Einstelldruck. Pumpe: q = D·ω − G_i·X (X = Förderhöhe in Pa, D = Fördervolumen/2π, G_i so, dass bei 1500 U/min der Höchstdruck erreicht wird), Wellenmoment −D·X. Druckbehälter: p = p₀·v/(V − v).
+
+**Transport.** q·Δt/1 cm³ sammelt sich je Kante als Bruchteil. Ab einem ganzen Paket rückt der Inhalt entlang des stärksten Wegs von der Quelle zur Senke um eine Zelle vor; Kreisläufe werden als Ring gedreht. Höchstens 4000 Pakete je Tick.
+
+**Energie.** Strömungsverluste erwärmen den Rohrinhalt bzw. das Bauteil. Σ q·ρ·g·Δh und Σ q·p_außen werden als „Schwerkraft und Wasserstand“ gebucht.
+
 ## Kontaktregeln
 
 Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik unverändert aus M1: jedes ungeordnete Nachbarpaar einmal je Tick, erste passende Regel nach Priorität, Umwandlung enthalpieerhaltend.
@@ -97,8 +113,8 @@ Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik u
 
 `MaterialLedger`:
 
-- Bestand je Material: `Bestand = Start + Werkzeuge + Umwandlung` (exakt, ganzzahlig).
-- Masse: `M = M₀ + M_Werkzeuge` (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse).
-- Energie (Raster + Batteriespeicher + Rotation): `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen + E_Oberflächen + E_Netzteile + E_Antriebe` (Gleitkomma, relative Abweichung typ. < 1e-12).
+- Bestand je Material: `Bestand = Start + Werkzeuge + Umwandlung + Umgebungsluft` (exakt, ganzzahlig).
+- Masse: `M = M₀ + M_Werkzeuge + M_Umgebungsluft` (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse).
+- Energie (alle Ebenen + Batteriespeicher + Rotation + Druckbehälter): `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen + E_Oberflächen + E_Netzteile + E_Antriebe + E_Umgebungsluft + E_Schwerkraft` (Gleitkomma, relative Abweichung typ. < 1e-12).
 
 Das Bilanzblatt zeigt alle Terme und die Abweichungen; Tests prüfen sie jeden Tick.

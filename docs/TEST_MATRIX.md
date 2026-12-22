@@ -16,7 +16,8 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | T08 | Unterbrochener Stromkreis | M3 | ✅ | `electric.test.ts` (offener Schalter: 0 A, Spannung am Schalter; Potentiale nur mit Masse) |
 | T09 | Angetriebener Generator, Last wird erhöht | M4 | ✅ | `tests/integration/mechanics.test.ts` (Gegenmoment steigt; Antrieb an der Momentgrenze verliert Drehzahl und Spannung) |
 | T10 | Motor-Generator-Schleife ohne externe Energie | M4 | ✅ | `mechanics.test.ts` (Rotationsenergie fällt in jedem Tick bis zum Stillstand) |
-| T11–T12 | Pumpe, Fluidvolumen | M5 | ⏳ | |
+| T11 | Pumpe gegen verschlossenen Auslass | M5 | ✅ | `fluid.test.ts` (Höchstdruck, kein Durchfluss, Leistung wird Wärme) |
+| T12 | Zwei Volumen über Widerstand | M5 | ✅ | `fluid.test.ts` (Becken gleichen sich aus, Drosselventil, Bestand unverändert) |
 | T13–T14 | Gekoppelte Anlage | M6 | ⏳ | |
 | T15 | Hystereseregelung | M7 | ⏳ | |
 | T16 | Speichern, Laden, weiterrechnen | M1 | ✅ | `tests/integration/determinism.test.ts` (bitgleich zu ununterbrochenem Lauf); mit Bauteilen in `electric.test.ts` |
@@ -45,6 +46,9 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | Leitungen/Bearbeiten | `tests/integration/wires.test.ts` | L-Führung, Segment endet an Abzweigung, Leitungsströme aus Knotenregel (Reihenkreis, Masse als Einspeisung), Masche → unbestimmt (NaN), Verschieben mit Nachziehen (Bilanz, Temperatur, Ladung, Undo), Drehen an Ort, Ziel belegt/außerhalb abgelehnt |
 | E2E Elektrik | `tests/e2e/electric.spec.ts` | Kreis mit Draht-Werkzeug bauen (Einrasten, 1 Zelle breit, Ausweichen um Bauteile), automatische Arbeitsansicht, Schalter per Antippen/Inspektor, Inspektor verdeckt Bauteil nicht, Leitungsstrom, Drehen, Verschieben durch Ziehen, Segment entfernen + Undo, Bilanz nach Laufen, Elektrikansicht |
 | Mechanik | `tests/integration/mechanics.test.ts` | Motorhochlauf, Umpolen, Last, Blockade mit Überhitzung, Leerlaufspannung, Schwungrad/Bremse, Getriebe beide Richtungen, parallele und widersprüchliche Getriebe, Kupplung, Port-Arten getrennt, Drehimpuls beim Verbinden, Undo/Verschieben/Leeren, 25 zufällige Maschinenketten (endlich, passiv, bilanziert), Speichern bitgleich |
+| Fluidnetz | `tests/integration/fluid.test.ts` | dünn besetzter Löser gegen Zufallsnetze, Steigrohr, freier Auslauf ohne Aufstauen, versperrte und gefrorene Rohre, Pumpe über Drehzahl, defekte Pumpe, Hydromotor, geschlossener Kreislauf, Rückschlag- und Überdruckventil, Druckbehälter (Füllen, Halten, Abgeben, Entfernen, Undo), ruhende Säule = ρ·g·h, Speichern bitgleich, 25 Zufallsnetze bilanziert |
+| Ebenen | `tests/integration/layers.test.ts` | Kabel durch Kesselwand, Strom nur in der Technik, Radierer je Ebene, unpassende Ebenen, Heizelement hinter Wasser, Rohrinhalt erwärmt Wasser, Umwandlung v4 → v5, ungültige v5-Dateien |
+| E2E Rohre | `tests/e2e/fluid.spec.ts` | Rohr durch Steinwand ziehen, Ventil schalten, Fluidansicht, Radierer-Umschalter |
 | E2E Mechanik | `tests/e2e/mechanic.spec.ts` | Antrieb → gezogene Welle → Generator → Lampe, Mechanikansicht, Welle durchtrennen |
 | E2E Thermik | `tests/e2e/thermal.spec.ts` | Heizen/Kühlen per Gedrückthalten (Maus und Touch), externe Energie gebucht, Energieabweichung nach Laufen, Temperaturansicht mit Legende, Bilanzblatt, Umgebungsoption, neue Welt übernimmt Oberflächenkühlung |
 
@@ -56,7 +60,7 @@ Zellbilanzen sind exakt (ganzzahlig, Abweichung 0). Energie und Masse sind Gleit
 
 | Welt | leer | halb gefüllt | dicht |
 |---|---|---|---|
-| 192 × 128 | 0,38 ms/Tick | 2,0 ms/Tick | 3,2 ms/Tick |
-| 256 × 192 | 0,68 ms/Tick | 3,8 ms/Tick | 6,3 ms/Tick |
+| 192 × 128 | 0,8 ms/Tick | 2,5 ms/Tick | 4,0 ms/Tick |
+| 256 × 192 | 2,2 ms/Tick | 6,3 ms/Tick | 8,6 ms/Tick |
 
-Stand M3 (Messrauschen ±30 %, Container-CPU). Elektrik: 256 × 192 mit 29 Bauteilen in Reihe (29 Knoten) ≈ 1,2 ms/Tick inkl. Wärmeleitung. Budget bei 30 Ticks/s: 33 ms. Fluidkreislauf und kombiniertes Energienetz folgen mit M5/M6.
+Stand M5 (Messrauschen ±30 %, Container-CPU). Fluidnetz: 256 × 192 mit 1446 Rohrzellen ≈ 2 ms/Tick zusätzlich. Budget bei 30 Ticks/s: 33 ms.

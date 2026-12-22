@@ -5,7 +5,7 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 
 > **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
 
-## Stand: M4 – Mechanik (zur Abnahme)
+## Stand: M5 – Fluidnetz und Technik-Ebenen (zur Abnahme)
 
 | Bereich | Stand |
 |---|---|
@@ -13,8 +13,9 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 | M1 Materialwelt | ✅ abgenommen: Materialien, Schwerkraft/Dichte, Werkzeuge, Undo/Redo, Speichern/Laden/Export |
 | M2 Thermodynamik | ✅ abgenommen: Wärmeleitung, Phasenwechsel mit latenter Wärme (Eis/Wasser/Dampf, Stein/Lava), thermische Verbrennung, Heizen/Kühlen, Temperaturansicht, Energie- und Massenbilanz |
 | M3 Elektrik DC | ✅ abgenommen: Leitungen, Netzteil, Batterie, Lasten, Schalter, Sicherung, Messgeräte, Masse; Knotenanalyse; Verlustwärme ins Wärmefeld |
-| M4 Mechanik | ✅ Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Last; mit der Elektrik gekoppelt |
-| M5–M9 | ⏳ nicht begonnen (Fluidnetz, Kopplung, Automation …) |
+| M4 Mechanik | ✅ abgenommen: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Last; mit der Elektrik gekoppelt |
+| M5 Fluidnetz | ✅ Rohre mit Druck und Durchfluss, Pumpe, Ventile, Druckbehälter, Messgerät; Leitungen, Wellen, Rohre und Bauteile liegen in eigenen Ebenen hinter dem Material |
+| M6–M9 | ⏳ nicht begonnen (integrierte Anlagen, Automation …) |
 
 Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
 
@@ -46,17 +47,18 @@ Für die Installation auf dem iPhone muss der Build über **HTTPS** ausgeliefert
 | Start/Pause | ⏯ | Leertaste |
 | Einzelschritt | ⏭ | `.` |
 | Undo/Redo | ↶ ↷ | Strg/⌘+Z, Strg/⌘+Umschalt+Z |
-| Ansicht Material/Temperatur/Elektrik/Mechanik | Knopf unten links | `T` |
+| Ansicht Material/Temperatur/Elektrik/Mechanik/Rohre | Knopf unten links | `T` |
 | Bauteil drehen | „Drehen“ | `R` |
 
-Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Bauteil (Palette „Elektrik“ und „Mechanik“; Tippen setzt, Tippen auf ein Bauteil öffnet es), Heizen und Kühlen (gedrückt halten, ±300 K/s), Pipette (prüft Zelle und übernimmt Material), Hand.
+Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Verbinden (zieht je nach Anschluss Kabel, Welle oder Rohr), Bauteil (Palette „Elektrik“, „Mechanik“ und „Rohre“; Tippen setzt, Tippen auf ein Bauteil öffnet es), Heizen und Kühlen (gedrückt halten, ±300 K/s), Pipette (prüft Zelle und übernimmt Material), Hand.
+Technik liegt immer hinter dem Material: Ein Kabel durch eine Wand ersetzt keine Pixel. Beim Bauen wird das Material davor durchscheinend. Der Radierer hat einen Umschalter Material/Technik.
 Weltmenü (☰): neue leere Welt (Größe, Seed), Wärmeaustausch der Weltgrenzen, mehrere lokale Spielstände, Autosave, Export/Import als `.pfworld.json`.
 Bilanz (▥): Energie (Start, Werkzeuge, Verbrennung, Weltgrenzen, Abweichung), Masse, Bestand je Material mit Umwandlungen.
 
 ## Tests
 
 ```bash
-npm test               # 94 Unit-/Integrations-/Bilanztests (Vitest)
+npm test               # 148 Unit-/Integrations-/Bilanztests (Vitest)
 npm run build && npm run test:e2e   # Browsertests (Playwright, Chromium) in 5 Viewports
 npm run bench          # Schrittzeiten
 ```

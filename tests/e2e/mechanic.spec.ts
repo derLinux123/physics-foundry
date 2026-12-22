@@ -36,13 +36,13 @@ test.describe('M4 – Welle, Antrieb und Generator', () => {
     // Am Wellenanschluss begonnen entsteht eine Welle, an elektrischen Anschlüssen eine Leitung
     await dragCells(page, [36, 40], [38, 46], touch);
     await flushFrames(page);
-    expect(await hook<string>(page, 'materialAt', 36, 42)).toBe('shaft');
+    expect(await hook<string>(page, 'materialAt', 36, 42, 'mech')).toBe('shaft');
     await dragCells(page, [38, 38], [42, 38], touch);
     await dragCells(page, [46, 38], [47, 35], touch);
     await dragCells(page, [47, 35], [34, 35], touch);
     await dragCells(page, [34, 35], [34, 38], touch);
     await flushFrames(page);
-    expect(await hook<string>(page, 'materialAt', 40, 38)).toBe('cable');
+    expect(await hook<string>(page, 'materialAt', 40, 38, 'el')).toBe('cable');
     let comps = await hook<Comp[]>(page, 'components');
     const [gen, lamp, drive] = ['generator', 'lamp', 'drive'].map((k) => comps.find((c) => c.key === k)!.id);
 
@@ -73,7 +73,7 @@ test.describe('M4 – Welle, Antrieb und Generator', () => {
     await select(page, '#btn-wire-erase');
     await tapCell(page, 36, 42, touch);
     await flushFrames(page);
-    expect(await hook<string>(page, 'materialAt', 36, 42)).toBe('air');
+    expect(await hook<string>(page, 'materialAt', 36, 42, 'mech')).toBe('air');
     comps = await hook<Comp[]>(page, 'components');
     expect(comps).toHaveLength(3);
     await page.locator('#btn-play').click();

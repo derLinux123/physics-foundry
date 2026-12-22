@@ -10,7 +10,10 @@ export const MIN_WORLD_SIZE = 16;
 export const MAX_WORLD_SIZE = 1024;
 
 /**
- * Zellzustand der Welt als Structure-of-Arrays. Keine Objekte pro Zelle.
+ * Ein Raster aus Zellen. Die Welt besteht aus mehreren gleich großen Rastern: Vordergrund
+ * (bewegliches und gebautes Material) und Technik (Elektrik, Wellen/Rohre, Rohrinhalt).
+ * In Technikrastern bedeutet Masse 0 "leer"; das Material ist dort Luft (ID 0).
+ * Zellzustand als Structure-of-Arrays. Keine Objekte pro Zelle.
  * Index = y * width + x, y wächst nach unten (Schwerkraftrichtung).
  */
 export class WorldGrid {
@@ -32,7 +35,7 @@ export class WorldGrid {
   readonly flags: Uint8Array;
   /** Zusatzwert: verbleibende Brenndauer in Ticks (0 = noch nicht angebrannt). */
   readonly aux: Uint16Array;
-  /** ID des elektrischen Bauteils, das die Zelle belegt (0 = keins). Bauteilzellen sind ortsfest. */
+  /** ID des Bauteils, das die Zelle belegt (0 = keins); nur in den Technikrastern gesetzt. */
   readonly comp: Int32Array;
   /** Kosmetische Farbvariation, wandert mit der Materie mit. */
   readonly variant: Uint8Array;
@@ -41,7 +44,7 @@ export class WorldGrid {
   /** Reaktionsmarke (Tick+1) gegen Mehrfachreaktion; abgeleitet, nicht gespeichert. */
   readonly reactStamp: Uint32Array;
 
-  constructor(width: number, height: number) {
+  constructor(width: number, height: number, empty = false) {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < MIN_WORLD_SIZE || height < MIN_WORLD_SIZE || width > MAX_WORLD_SIZE || height > MAX_WORLD_SIZE) {
       throw new Error(`World size must be integers in ${MIN_WORLD_SIZE}..${MAX_WORLD_SIZE}`);
     }
@@ -52,7 +55,7 @@ export class WorldGrid {
     this.temperature = new Float64Array(this.size).fill(MODEL.ambientK);
     this.latent = new Float64Array(this.size);
     // Zelle 0 ist Luft; Masse entsprechend Luftdichte (siehe Material "air").
-    this.mass = new Float64Array(this.size).fill(AIR_DENSITY * MODEL.cellVolumeM3);
+    this.mass = new Float64Array(this.size).fill(empty ? 0 : AIR_DENSITY * MODEL.cellVolumeM3);
     this.flags = new Uint8Array(this.size);
     this.aux = new Uint16Array(this.size);
     this.variant = new Uint8Array(this.size);
@@ -103,6 +106,28 @@ export class WorldGrid {
     tmp = cp[i]!;
     cp[i] = cp[j]!;
     cp[j] = tmp;
+  }
+
+  /** Kopiert Stoff und Zustand (ohne Bauteil-ID) aus einer Zelle eines anderen Rasters. */
+  copyFrom(i: number, src: WorldGrid, j: number): void {
+    this.material[i] = src.material[j]!;
+    this.temperature[i] = src.temperature[j]!;
+    this.latent[i] = src.latent[j]!;
+    this.mass[i] = src.mass[j]!;
+    this.flags[i] = src.flags[j]!;
+    this.aux[i] = src.aux[j]!;
+    this.variant[i] = src.variant[j]!;
+  }
+
+  /** Leert eine Zelle eines Technikrasters. */
+  clearCell(i: number): void {
+    this.material[i] = 0;
+    this.temperature[i] = MODEL.ambientK;
+    this.latent[i] = 0;
+    this.mass[i] = 0;
+    this.flags[i] = 0;
+    this.aux[i] = 0;
+    this.variant[i] = 0;
   }
 
   /** Kopie der gespeicherten (nicht abgeleiteten) Zustandsfelder. */

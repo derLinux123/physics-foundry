@@ -30,15 +30,16 @@ export function wireDegree(g: WorldGrid, mask: Uint8Array, i: number): number {
 }
 
 /**
- * Leitungs- oder Wellensegment unter (x, y): die zusammenhängende Kette freier gleichartiger Zellen, die
+ * Leitungs-, Wellen- oder Rohrsegment unter (x, y) in einer Technik-Ebene: die zusammenhängende Kette freier gleichartiger Zellen, die
  * höchstens zwei leitende Nachbarn haben. Abzweigungen (≥ 3 Nachbarn) begrenzen das
  * Segment und bleiben erhalten; liegt (x, y) selbst auf einer Abzweigung, ist nur sie
- * das Segment. Leere Liste, wenn dort keine freie Leiter- oder Wellenzelle liegt.
+ * das Segment. Leere Liste, wenn dort keine freie Leiter-, Wellen- oder Rohrzelle liegt.
  */
 export function wireSegment(g: WorldGrid, reg: MaterialRegistry, x: number, y: number): number[] {
   if (!g.inBounds(x, y)) return [];
   const s = g.index(x, y);
-  const mask = reg.shaft[g.material[s]!] === 1 ? reg.shaft : reg.conductor;
+  const m = g.material[s]!;
+  const mask = reg.shaft[m] === 1 ? reg.shaft : reg.pipe[m] === 1 ? reg.pipe : reg.conductor;
   if (!isFree(g, mask, s)) return [];
   if (wireDegree(g, mask, s) >= 3) return [s];
   const W = g.width;

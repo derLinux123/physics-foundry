@@ -31,6 +31,20 @@ export const MODEL = {
   surfaceHeatTransfer: 200,
   /** Trägheitsmoment einer Wellenzelle in kg·m²: Stahlstab Ø 1 cm, 1 cm lang (½·m·r²). */
   shaftInertia: 1e-7,
+  /**
+   * Berührungsflächen (in Zellflächen) zwischen einer Technikzelle und dem Material davor.
+   * Technik gilt als vom Material umschlossen: vorn, hinten, oben und unten.
+   */
+  contactFaces: 4,
+  /** Fallbeschleunigung in m/s² (Fluidnetz). */
+  gravity: 9.81,
+  /**
+   * Strömungswiderstand einer Rohrzelle für Wasser in Pa·s/m³ (laminarer Anteil). Entspricht
+   * etwa 4,5 mm Innendurchmesser; der Widerstand wächst zusätzlich mit dem Durchfluss.
+   */
+  pipeResistance: 1e6,
+  /** Durchfluss in m³/s, bei dem der turbulente Anteil den laminaren erreicht (1 Zelle je Tick). */
+  pipeTurbulentFlow: 3e-5,
   /** Untere Temperaturgrenze des Modells in K (Kühlwerkzeug). */
   minTemperatureK: 5,
   /** Obere Temperaturgrenze des Modells in K (Heizwerkzeug). */

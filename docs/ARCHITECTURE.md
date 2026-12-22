@@ -1,6 +1,6 @@
 # Architektur
 
-Stand M1. Ziel: ein DOM-freier Simulationskern, an den ab M2 Wärmefeld, Netze (Fluid, Elektrik, Wellen) und Signallogik als weitere Stufen angekoppelt werden.
+Stand M5. DOM-freier Simulationskern mit Wärmefeld und Netzen (Elektrik, Wellen, Fluid); Signallogik folgt mit M7.
 
 ## Schichten
 
@@ -19,7 +19,10 @@ src/
     core/                 Simulation, Befehle, Undo-Historie, RNG, Einheiten
     grid/                 Zellraster (Typed Arrays), Formen, Bewegung
     materials/            Typen, Registry, Reaktionen
-    telemetry/            Materialbilanz
+    electric/             Bauteile, Elektrik und Wellen (MNA), Leitungssegmente
+    fluid/                Fluidnetz: dünn besetzter Löser, Druck/Durchfluss, Pakettransport
+    thermal/              Enthalpie, Wärmeleitung über alle Ebenen
+    telemetry/            Bilanzen
     serialization/        versioniertes Speicherformat
   content/materials/      datengetriebener Materialkatalog und Reaktionsregeln
 ```
@@ -41,6 +44,12 @@ Abhängigkeiten zeigen nur nach innen: `app → ui/input/render → engine ← c
 
 Seit M2: `temperature` (Float64, K), `latent` (Float64, J auf dem Phasenplateau) und `mass` (Float64, kg) je Zelle; alle werden bei Bewegung mitgetauscht, in Undo-Snapshots und Spielständen gespeichert. Abgeleitete Stofftabellen (Wärmekapazität, Leitwerttabelle Material × Material, Enthalpie-Offsets, Übergänge) baut die Registry beim Start.
 
+## Ebenen (M5)
+
+Vier gleich große `WorldGrid`s in `Simulation`: `grid` (Vordergrund, immer voll belegt), `el` (Leitungen, Bauteilgehäuse mit Masse und Temperatur), `mech` (Wellen, Rohrwände) und `content` (Rohrinhalt, genau dort belegt, wo `mech` Rohr ist). In den Technik-Rastern bedeutet Masse 0 „leer“. `comp` ist in `el` und `mech` gesetzt, die Energie eines Gehäuses liegt nur in `el`. Bewegung und Reaktionen betreffen nur `grid`; Wärmeleitung koppelt alle Raster.
+
+`Material.layer` bestimmt die Heimatebene; Befehle können sie mit `layer` überschreiben (Kupfer als Leitung) und mit `'tech'` radieren.
+
 ## Simulationsschritt
 
 `Simulation.step()` (`src/engine/core/simulation.ts`) – Bezug zu Bible §4.4:
@@ -49,7 +58,7 @@ Seit M2: `temperature` (Float64, K), `latent` (Float64, J auf dem Phasenplateau)
 2. Rasterbewegung: Schwerkraft, Dichte, Ränder – §4.4/2
 3. Kontaktreaktionen (datengetrieben, enthalpieerhaltend) – §4.4/3
 4. Verbrennung (`materials/combustion.ts`): Zünden, Freisetzung, Erlöschen, Ausbrennen – §4.4/3+6
-5. Elektrisches Netz und Wellen (`electric/network.ts`): Topologie bei Bedarf, gemeinsame MNA-Lösung, Buchung von Joulescher Wärme, Batterieladung und Netzteilenergie – §4.4/5+6
+5. Netze: `fluid.prepare` (Ventilzustände, Pumpenkennlinien) → `electric.solve` (`electric/network.ts`: Elektrik, Wellen und Pumpenmomente in einer MNA-Lösung) → `fluid.finish` (Drücke, Flüsse) → `fluid.step` (Inhalt bewegen); Buchung von Joulescher Wärme, Batterieladung und Netzteilenergie – §4.4/5+6
 6. Wärmeleitung und Phasenwechsel (`thermal/conduction.ts`, `thermal/energy.ts`), optional Randaustausch – §4.4/6+7
 7. Bestand, Masse, Energie zählen; Bilanz fortschreiben – §4.4/8
 
@@ -58,8 +67,8 @@ Stufe 4 der Bible (Signale) folgt mit M7.
 ## Elektrik (M3)
 
 - `src/content/components`: Bauteildefinitionen (Daten). `engine/electric/types.ts`: Instanzen, Geometrie (Footprint, Ports). `catalog.ts`: Validierung. `network.ts`: Topologie und Lösung. `linear.ts`: dichter Löser mit Singularitätserkennung.
-- Bauteilinstanzen leben in `Simulation.components` (sortiert nach ID); ihre Zellen sind im Raster Material `housing`, `grid.comp` hält die Bauteil-ID je Zelle. Damit liegen Wärme und Masse eines Bauteils im Raster (Single Source of Truth); das Netz hält nur abgeleitete Größen (Knoten, Potentiale, Ströme).
-- `grid.comp` und die Bauteilliste sind Teil der Undo-Schnappschüsse (`WorldSnapshot`) und der Spielstände.
+- Bauteilinstanzen leben in `Simulation.components` (sortiert nach ID); ihre Zellen sind in der Ebene `el` Material `housing`, `el.comp` hält die Bauteil-ID je Zelle. Damit liegen Wärme und Masse eines Bauteils im Raster (Single Source of Truth); das Netz hält nur abgeleitete Größen (Knoten, Potentiale, Ströme).
+- `comp` und die Bauteilliste sind Teil der Undo-Schnappschüsse (`WorldSnapshot`) und der Spielstände.
 - Die Topologie (`cellNode`, Portknoten) wird nur bei `electric.dirty` neu aufgebaut: Malen/Löschen von Leitern, Platzieren/Entfernen von Bauteilen, Undo/Laden. Leiter dürfen sich nicht bewegen oder umwandeln (Registry prüft das).
 - `wires.ts`: Leitungssegmente (für „Segment entfernen“) und Leitungsströme per Knotenregel auf baumförmigen Leiterstücken (nur Anzeige, NaN = unbestimmt). `Simulation.planMove()` plant Verschieben/Drehen inkl. nachzuziehender Leitungen; dieselbe Planung speist Vorschau und Befehl.
 - Darstellung: `render/symbols.ts` enthält die Schaltzeichen als SVG-Pfade (Canvas via `Path2D`, Palette als Inline-SVG). Ab `DETAIL_ZOOM` zeichnet der Renderer Leiter als Linien und Bauteile als Schaltzeichen.
@@ -68,6 +77,12 @@ Stufe 4 der Bible (Signale) folgt mit M7.
 ## Mechanik (M4)
 
 Wellen (Material-Tag `shaft`) und mechanische Ports (`PortKind = 'mech'`) bilden Wellenknoten in `ElectricNetwork.shafts`. Sie werden bewusst nicht als eigenes Netz mit Kopplungsiteration gelöst, sondern im selben Gleichungssystem wie die Elektrik: So ist die Rückwirkung exakt und die Energiebilanz geschlossen. Der Zustand (ω) liegt in `Simulation.shaftOmega` (je Zelle) und `ComponentInstance.omega` (je Bauteilseite), damit er Umbauten, Undo und Speichern übersteht; nach jedem Neuaufbau gleicht `settleShafts` verbundene Teile an.
+
+## Fluidnetz (M5)
+
+`fluid/network.ts`: Knoten sind Rohrzellen, Kanten Rohrverbindungen und Bauteile. Je Tick wird ein lineares Widerstandsnetz gelöst (`sparse.ts`, LDLᵀ mit einmalig bestimmter Reihenfolge), Ventile, Öffnungen und leere Behälter als Dioden iteriert. Pumpen liefern dem Wellensystem ihr Moment als lineare Funktion aller Pumpendrehzahlen (`PumpCoupling`); dadurch stimmen Wellen- und Strömungsleistung exakt überein.
+
+Stoff existiert nur in `content`, in den Paketen der Druckbehälter und im Vordergrund. Das Netz hält nur Drücke, Flüsse und Paketbruchteile; Bruchteile und letzter Durchfluss werden mitgespeichert, damit ein geladener Stand bitgleich weiterläuft.
 
 ## Externe Eingriffe
 
@@ -89,7 +104,7 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Speicherung
 
-`SaveFileV4` (v1–v3 werden gelesen; v4 ergänzt Drehzahlen) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
+`SaveFileV5` (v1–v4 werden gelesen; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
 
 IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo, Ansicht, Randaustausch für neue Welten) in `localStorage`.
 
@@ -97,8 +112,12 @@ IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s
 
 Manifest, eigene Pixel-Icons (`scripts/make-icons.mjs`), Service Worker aus `src/app/sw-template.js`: beim Build wird die Liste aller ausgelieferten Dateien eingesetzt und der Cache-Name aus einem Hash über Inhalt + Vorlage gebildet. Strategie cache-first, Navigationen fallen offline auf die App-Shell zurück, alte Caches werden beim Aktivieren entfernt.
 
-## Erweiterungspunkte für M2+
+## Darstellung der Ebenen
 
-- Turbinen und Pumpen (M5/M6): als weitere Zweige zwischen Fluid- und Wellenknoten im gemeinsamen System.
+Der Renderer zeichnet zuerst den Vordergrund deckend, darüber die Technik und zuletzt einen „Schleier“: die Vordergrundfarbe halbdurchsichtig, nur über Technikzellen. Anschlüsse, Warnungen und Messwerte folgen obenauf.
+
+## Erweiterungspunkte
+
+- Turbinen (M6): als weitere Zweige zwischen Fluid- und Wellenknoten im gemeinsamen System.
 - Neue Stufen in `Simulation.step()` zwischen Reaktionen und Telemetrie.
 - Bauteile mit Ports (`PortKind`) als eigener Zustandsspeicher außerhalb des Rasters; Kopplung über eine zentrale Buchungsstufe (Bible §15 „Modulgrenzen“).

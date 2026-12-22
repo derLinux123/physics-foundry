@@ -1,12 +1,12 @@
 /**
  * Elektrische Bauteile (M3). Definitionen sind Daten (src/content/components),
  * Instanzen sind Laufzeitzustand der Simulation. Ein Bauteil belegt Zellen im Raster
- * (Material "housing") und besitzt Anschlüsse (Ports), die mit angrenzenden Leitern
+ * (Material "housing", in beiden Technik-Ebenen gesperrt) und besitzt Anschlüsse (Ports), die mit angrenzenden Leitern
  * oder direkt mit Ports anderer Bauteile verbunden werden.
  */
 
 /** Physikalisches Modell eines Bauteils. */
-export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | MechanicModel;
+export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | MechanicModel | FluidModel;
 
 /** Mechanische bzw. elektromechanische Modelle (M4). */
 export type MechanicModel =
@@ -24,6 +24,46 @@ export type MechanicModel =
   /** Arbeitsmaschine: Drehmoment proportional zur Drehzahl. */
   | 'mload';
 
+/** Bauteile des Fluidnetzes (M5). */
+export type FluidModel =
+  /** Verdrängerpumpe an einer Welle; bei umgekehrtem Druckgefälle wirkt sie als Hydromotor. */
+  | 'pump'
+  | 'valve'
+  /** Rückschlagventil: nur A → B. */
+  | 'checkvalve'
+  /** Überdruckventil: öffnet A → B über dem Einstelldruck. */
+  | 'relief'
+  /** Druckbehälter mit Gaspolster. */
+  | 'tank'
+  /** Druck- und Durchflussmesser in der Leitung. */
+  | 'pipegauge';
+
+/** Inhalt einer Zelle, wenn er sich in Rohrnetz oder Behälter befindet. */
+export interface Parcel {
+  material: number;
+  temperature: number;
+  latent: number;
+  mass: number;
+  flags: number;
+  aux: number;
+  variant: number;
+}
+
+export interface FluidResult {
+  /** Durchfluss A → B am Port A bzw. B in m³/s. */
+  q: number;
+  qOut: number;
+  /** Überdruck an Port A und B in Pa; NaN = kein Bezug. */
+  pa: number;
+  pb: number;
+  /** Behälterdruck in Pa (nur Druckbehälter). */
+  pTank: number | null;
+  /** In Wärme umgesetzte Leistung in W. */
+  loss: number;
+  /** Von der Welle an die Flüssigkeit abgegebene Leistung in W (Pumpe). */
+  power: number;
+}
+
 export interface ParamSpec {
   key: string;
   label: string;
@@ -40,7 +80,7 @@ export interface ComponentDefinition {
   /** Länge in Zellen: 3 (zwei Ports an den Enden) oder 1 (Masse, ein Port in alle Richtungen). */
   length: 1 | 3;
   params: readonly ParamSpec[];
-  category: 'electric' | 'mechanic';
+  category: 'electric' | 'mechanic' | 'fluid';
   /** Beschriftung des Ein/Aus-Knopfs: [einschalten, ausschalten]; fehlt = nicht schaltbar. */
   toggle?: readonly [string, string];
   /** Schaltzustand beim Platzieren (Standard: aus). */
@@ -77,6 +117,8 @@ export interface ComponentInstance {
   overTicks: number;
   /** Winkelgeschwindigkeit an Wellenseite A und B in rad/s (gleich bei durchgehender Welle, sonst 0). */
   omega: [number, number];
+  /** Druckbehälter: gespeicherte Pakete in der Reihenfolge des Einströmens. */
+  parcels: Parcel[];
 }
 
 export type ComponentStatus =
@@ -131,7 +173,7 @@ export function kineticEnergy(def: ComponentDefinition, c: ComponentInstance): n
 }
 
 export function cloneComponent(c: ComponentInstance): ComponentInstance {
-  return { ...c, params: { ...c.params }, omega: [c.omega[0], c.omega[1]] };
+  return { ...c, params: { ...c.params }, omega: [c.omega[0], c.omega[1]], parcels: c.parcels.map((p) => ({ ...p })) };
 }
 
 const DIRS: readonly (readonly [number, number])[] = [
@@ -152,8 +194,8 @@ export function footprint(def: ComponentDefinition, c: { x: number; y: number; r
   ];
 }
 
-/** Anschlussart: elektrisch (Leiter) oder Welle. Nur gleichartige Anschlüsse verbinden sich. */
-export type PortKind = 'el' | 'mech';
+/** Anschlussart: elektrisch (Leiter), Welle oder Rohr. Nur gleichartige Anschlüsse verbinden sich. */
+export type PortKind = 'el' | 'mech' | 'fluid';
 
 /** Anzahl unabhängiger Wellenseiten: 0 = keine Welle, 1 = durchgehende Welle, 2 = getrennte Seiten A und B. */
 export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
@@ -162,6 +204,7 @@ export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
     case 'clutch':
       return 2;
     case 'machine':
+    case 'pump':
     case 'drive':
     case 'flywheel':
     case 'brake':
@@ -173,6 +216,10 @@ export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
   }
 }
 
+export function isFluidModel(model: ElectricModel): model is FluidModel {
+  return model === 'pump' || model === 'valve' || model === 'checkvalve' || model === 'relief' || model === 'tank' || model === 'pipegauge';
+}
+
 export interface PortGeometry {
   kind: PortKind;
   /** Zelle des Ports (Teil des Bauteils). */
@@ -182,7 +229,7 @@ export interface PortGeometry {
 }
 
 /**
- * Maschine: zusätzlich zwei Wellenenden quer zur Mitte (Index 2 und 3, durchgehende Welle).
+ * Maschine und Pumpe: zusätzlich zwei Wellenenden quer zur Mitte (Index 2 und 3, durchgehende Welle).
  * Ports: zweipolig A (Index 0) und B (Index 1); Masse: ein Port, verbunden in alle vier Richtungen.
  */
 export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: Rotation }): PortGeometry[] {
@@ -196,12 +243,13 @@ export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: 
     ];
   }
   const [dx, dy] = DIRS[c.rot]!;
-  const kind: PortKind = shaftSides(def.model) > 0 && def.model !== 'machine' ? 'mech' : 'el';
+  const cross = def.model === 'machine' || def.model === 'pump';
+  const kind: PortKind = isFluidModel(def.model) ? 'fluid' : shaftSides(def.model) > 0 && !cross ? 'mech' : 'el';
   const out: PortGeometry[] = [
     { kind, cell: [c.x - dx, c.y - dy], outward: [[c.x - 2 * dx, c.y - 2 * dy]] },
     { kind, cell: [c.x + dx, c.y + dy], outward: [[c.x + 2 * dx, c.y + 2 * dy]] },
   ];
-  if (def.model === 'machine') {
+  if (cross) {
     out.push({ kind: 'mech', cell: [c.x, c.y], outward: [[c.x + dy, c.y - dx]] }, { kind: 'mech', cell: [c.x, c.y], outward: [[c.x - dy, c.y + dx]] });
   }
   return out;

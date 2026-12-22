@@ -13,12 +13,12 @@ export interface ToolInfo {
 
 export const TOOLS: readonly ToolInfo[] = [
   { id: 'brush', label: 'Pinsel', icon: 'brush', sized: true, fillable: false, hint: 'Material frei zeichnen' },
-  { id: 'eraser', label: 'Radierer', icon: 'eraser', sized: true, fillable: false, hint: 'Zellen durch Luft ersetzen; entfernt berührte Bauteile ganz' },
+  { id: 'eraser', label: 'Radierer', icon: 'eraser', sized: true, fillable: false, hint: 'Material durch Luft ersetzen oder, umgeschaltet, Technik dahinter entfernen' },
   { id: 'line', label: 'Linie', icon: 'line', sized: true, fillable: false, hint: 'Ziehen für eine gerade Linie' },
   { id: 'rect', label: 'Rechteck', icon: 'rect', sized: true, fillable: true, hint: 'Ziehen für ein Rechteck' },
   { id: 'circle', label: 'Kreis', icon: 'circle', sized: true, fillable: true, hint: 'Vom Mittelpunkt aus ziehen' },
   { id: 'fill', label: 'Füllen', icon: 'fill', sized: false, fillable: false, hint: 'Zusammenhängende Fläche gleichen Materials füllen' },
-  { id: 'wire', label: 'Verbinden', icon: 'wire', sized: false, fillable: false, hint: 'Von Anschluss zu Anschluss ziehen: Leitung an runden, Welle an eckigen Anschlüssen (Enden grün = verbunden)' },
+  { id: 'wire', label: 'Verbinden', icon: 'wire', sized: false, fillable: false, hint: 'Von Anschluss zu Anschluss ziehen: Leitung an runden, Welle an eckigen, Rohr an rautenförmigen Anschlüssen (Enden grün = verbunden)' },
   { id: 'place', label: 'Bauteil', icon: 'chip', sized: false, fillable: false, hint: 'Tippen setzt das Bauteil · Bauteil ziehen verschiebt es · Antippen öffnet es' },
   { id: 'heat', label: 'Heizen', icon: 'flame', sized: true, fillable: false, hint: 'Gedrückt halten: erwärmt um 300 K/s (externe Energie)' },
   { id: 'cool', label: 'Kühlen', icon: 'snow', sized: true, fillable: false, hint: 'Gedrückt halten: kühlt um 300 K/s (externe Energie)' },

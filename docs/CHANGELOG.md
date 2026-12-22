@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0] – 2026-12-22 – M5 Fluidnetz und Technik-Ebenen (zur Abnahme)
+
+### Hinzugefügt
+- Zwei Technik-Ebenen hinter dem Material: Elektrik (Leitungen, Bauteilgehäuse) sowie Wellen und Rohre. Technik ersetzt keine Pixel mehr und tauscht Wärme mit dem Material davor.
+- Fluidnetz: Rohre mit Inhalt, Druck, Durchfluss, Höhendruck und Strömungsverlusten; offene Enden tauschen Stoff mit dem Vordergrund.
+- Bauteile Pumpe, Ventil, Rückschlagventil, Überdruckventil, Druckbehälter, Druck-/Durchflussmesser. Pumpen sind mit den Wellen gekoppelt und laufen auch als Hydromotor.
+- Ansicht „Rohre“ mit Druckfarben und Durchflusspunkten; Inspektor zeigt auch die Technik hinter einer Zelle.
+- Radierer mit Umschalter Material/Technik.
+- Bilanzzeilen „Umgebungsluft an Rohrenden“ und „Schwerkraft und Wasserstand in Rohren“.
+- Speicherformat v5. Ältere Welten werden umgewandelt: Technik zieht in die Ebenen um, davor steht Luft; ihre Bilanzen beginnen neu.
+
+### Geändert
+- Kupfer und Metall im Vordergrund leiten nur noch Wärme. Strom fließt ausschließlich in der Elektrik-Ebene.
+- Wasser und Öl lassen Technik flimmernd durchscheinen, feste Stoffe schwach, beim Bauen deutlich.
+- Kabel, Wellen und Rohre werden immer eine Zelle breit gezeichnet.
+- Auf schmalen Telefonen passt die Kopfleiste; der Größenregler erscheint nur, wenn das Werkzeug ihn nutzt.
+
 ## [0.4.0] – 2026-12-22 – M4 Mechanik (zur Abnahme)
 
 ### Hinzugefügt

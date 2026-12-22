@@ -29,18 +29,26 @@ export function count(sim: Simulation, key: string): number {
   return sim.ledger.counts[sim.registry.id(key)]!;
 }
 
-export function at(sim: Simulation, x: number, y: number): string {
-  return sim.registry.get(sim.grid.material[sim.grid.index(x, y)]!).key;
+/** Materialschlüssel im Vordergrund ('front') bzw. in einer Technik-Ebene oder im Rohr ('air' = leer). */
+export function at(sim: Simulation, x: number, y: number, layer: 'front' | 'el' | 'mech' | 'content' = 'front'): string {
+  const g = layer === 'front' ? sim.grid : sim[layer];
+  return sim.registry.get(g.material[g.index(x, y)]!).key;
+}
+
+/** Temperatur in °C: Technik (Leitung/Bauteil), falls vorhanden, sonst Vordergrund. */
+export function celsius(sim: Simulation, x: number, y: number): number {
+  const i = sim.grid.index(x, y);
+  return (sim.el.mass[i]! > 0 ? sim.el : sim.grid).temperature[i]! - 273.15;
 }
 
 // --- Elektrik -------------------------------------------------------------
 
-/** Kupferleitung als Polylinie (Breite 1). */
+/** Kupferleitung in der Elektrik-Ebene als Polylinie (Breite 1). */
 export function wire(sim: Simulation, ...pts: [number, number][]): void {
   for (let k = 1; k < pts.length; k++) {
     const [x0, y0] = pts[k - 1]!;
     const [x1, y1] = pts[k]!;
-    sim.enqueue({ kind: 'stroke', material: 'copper', diameter: 1, x0, y0, x1, y1 });
+    sim.enqueue({ kind: 'stroke', material: 'copper', diameter: 1, x0, y0, x1, y1, layer: 'el' });
   }
   sim.flushCommands();
 }
@@ -77,4 +85,30 @@ export function seriesCircuit(sim: Simulation, source: string, loads: { key: str
   });
   wire(sim, [prevOut, 10], [prevOut, 20], [2, 20], [2, 10], [4, 10]);
   return ids;
+}
+
+// --- Fluidnetz ------------------------------------------------------------
+
+/** Leitung aus Rohr, Welle oder Kabel als Polylinie (Breite 1). */
+export function line(sim: Simulation, material: 'pipe' | 'shaft' | 'cable', ...pts: [number, number][]): void {
+  for (let k = 1; k < pts.length; k++) {
+    const [x0, y0] = pts[k - 1]!;
+    const [x1, y1] = pts[k]!;
+    sim.enqueue({ kind: 'stroke', material, diameter: 1, x0, y0, x1, y1 });
+  }
+  sim.flushCommands();
+}
+
+export function flow(sim: Simulation, id: number) {
+  const r = sim.fluid.results.get(id);
+  if (!r) throw new Error(`Kein Strömungsergebnis für Bauteil ${id}`);
+  return r;
+}
+
+export function expectBooked(sim: Simulation): void {
+  sim.refreshTelemetry();
+  const l = sim.ledger;
+  if (l.maxImbalance() !== 0) throw new Error(`Zellbilanz offen: ${l.maxImbalance()}`);
+  if (!(Math.abs(l.massResidual()) < 1e-12)) throw new Error(`Massenbilanz offen: ${l.massResidual()}`);
+  if (!(Math.abs(l.energyResidualRelative()) < 1e-9)) throw new Error(`Energiebilanz offen: ${l.energyResidualRelative()} (${l.energyResidual()} J)`);
 }

@@ -305,7 +305,7 @@ describe('Wellenbauteile', () => {
     expectBalanced(sim);
     sim.enqueue({ kind: 'move-component', id: a, x: 14, y: 15, rot: 1, rewire: true });
     sim.flushCommands();
-    expect(at(sim, 14, 13)).toBe('shaft');
+    expect(at(sim, 14, 13, 'mech')).toBe('shaft');
     expectBalanced(sim);
     sim.enqueue({ kind: 'erase-segment', x: 10, y: 10 });
     sim.enqueue({ kind: 'clear' });
@@ -356,7 +356,7 @@ describe('Robustheit', () => {
     sim.run(100);
     back.run(100);
     expect(back.component(gen)!.omega).toEqual(sim.component(gen)!.omega);
-    expect([...back.grid.temperature]).toEqual([...sim.grid.temperature]);
+    expect(back.snapshot()).toEqual(sim.snapshot());
     expectBalanced(back);
     // Grenzfälle
     const bad = serializeWorld(sim);

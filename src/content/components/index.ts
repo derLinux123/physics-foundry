@@ -11,7 +11,7 @@ function machineParams(voltage: number, rpm: number, resistance: number, inertia
 }
 
 /**
- * Bauteilkatalog: M3 Gleichstrom, M4 Mechanik. Werte sind Modellwerte.
+ * Bauteilkatalog: M3 Gleichstrom, M4 Mechanik, M5 Fluidnetz. Werte sind Modellwerte.
  * Mechanische Bauteile: Wellenseite A links, B rechts (Motor/Generator: Welle quer zur Mitte).
  * Zweipolige Bauteile: Port A links, Port B rechts (bei Drehung 0).
  * Quellen und Voltmeter: B ist der Pluspol.
@@ -272,6 +272,84 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     maxTemperatureK: 700,
     description: 'Arbeitsmaschine (z. B. Rührwerk): Drehmoment proportional zur Drehzahl. Die aufgenommene Leistung wird im Gehäuse zu Wärme.',
   },
+  {
+    key: 'pump',
+    name: 'Pumpe',
+    model: 'pump',
+    category: 'fluid',
+    length: 3,
+    params: [
+      { key: 'displacement', label: 'Fördervolumen', unit: 'cm³/U', min: 0.01, max: 20, default: 1 },
+      { key: 'maxPressure', label: 'Max. Druck bei 1500 U/min', unit: 'kPa', min: 1, max: 1000, default: 100 },
+      { key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: 0.001 },
+    ],
+    color: [50, 110, 160],
+    symbol: 'P',
+    maxTemperatureK: 420,
+    description: 'Verdrängerpumpe, wird über die Welle quer zur Mitte angetrieben. Dreht sie im Uhrzeigersinn, fördert sie von links nach rechts. Interne Leckage begrenzt den Druck. Strömt Wasser unter Druck hindurch, treibt es umgekehrt die Welle an.',
+  },
+  {
+    key: 'valve',
+    name: 'Ventil',
+    model: 'valve',
+    category: 'fluid',
+    toggle: ['Öffnen', 'Schließen'],
+    initialClosed: true,
+    length: 3,
+    params: [{ key: 'opening', label: 'Öffnungsgrad', unit: '%', min: 1, max: 100, default: 100 }],
+    color: [90, 120, 90],
+    symbol: 'V',
+    maxTemperatureK: 700,
+    description: 'Absperr- und Drosselventil. Der Widerstand steigt mit kleinerer Öffnung quadratisch.',
+  },
+  {
+    key: 'checkvalve',
+    name: 'Rückschlagventil',
+    model: 'checkvalve',
+    category: 'fluid',
+    length: 3,
+    params: [],
+    color: [110, 110, 70],
+    symbol: 'R',
+    maxTemperatureK: 700,
+    description: 'Lässt nur in Pfeilrichtung (links nach rechts) durch.',
+  },
+  {
+    key: 'relief',
+    name: 'Überdruckventil',
+    model: 'relief',
+    category: 'fluid',
+    length: 3,
+    params: [{ key: 'setPressure', label: 'Öffnungsdruck', unit: 'kPa', min: 0.1, max: 1000, default: 50 }],
+    color: [150, 80, 70],
+    symbol: 'Ü',
+    maxTemperatureK: 700,
+    description: 'Öffnet in Pfeilrichtung, sobald der Druck links den Druck rechts um den Öffnungsdruck übersteigt.',
+  },
+  {
+    key: 'tank',
+    name: 'Druckbehälter',
+    model: 'tank',
+    category: 'fluid',
+    length: 3,
+    params: [{ key: 'volume', label: 'Volumen', unit: 'cm³', min: 20, max: 5000, default: 300 }],
+    color: [80, 100, 140],
+    symbol: 'T',
+    maxTemperatureK: 700,
+    description: 'Geschlossener Behälter mit Gaspolster (Membran, Vordruck = Umgebung). Je voller, desto höher der Druck; gibt den Inhalt unter Druck wieder ab. Inhalt ist wärmegedämmt.',
+  },
+  {
+    key: 'pipegauge',
+    name: 'Druck-/Durchflussmesser',
+    model: 'pipegauge',
+    category: 'fluid',
+    length: 3,
+    params: [],
+    color: [90, 90, 120],
+    symbol: 'D',
+    maxTemperatureK: 500,
+    description: 'Wird in eine Rohrleitung eingesetzt. Zeigt Überdruck gegen die Umgebung und Durchfluss (positiv = links nach rechts).',
+  },
 ];
 
 /**
@@ -289,3 +367,7 @@ export const FUSE_RESISTANCE = 1e-2;
 export const AMMETER_RESISTANCE = 1e-3;
 /** Ticks über Nennstrom bis zur Auslösung. */
 export const FUSE_TRIP_TICKS = 3;
+/** Drehzahl, auf die sich der Höchstdruck einer Pumpe bezieht (U/min). */
+export const PUMP_RATED_RPM = 1500;
+/** Lagerreibung einer Pumpe (N·m). */
+export const PUMP_FRICTION = 0.002;
