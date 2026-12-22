@@ -33,10 +33,10 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | T8 | **Verbrennung vereinfacht:** feste Brenndauer je Zelle, Energiefreisetzung gleichmäßig pro Tick; die Zelle nimmt höchstens bis zur Flammentemperatur auf, der Rest gilt als **Abgasverlust** (verlässt das Modell, protokolliert). Brennstoff bleibt beim Erlöschen erhalten (Wiederzündung möglich). Erlöschen mit 50 K Hysterese unter der Zündtemperatur. | Brennwerte (Holz 16 MJ/kg, Öl 42 MJ/kg) sind Modellwerte; Flammen sind kein eigenes Gas. |
 | T9 | **Weltgrenzen standardmäßig adiabat.** Optional Wärmeaustausch mit einer Umgebung von 20 °C über die Randzellen (als „Weltgrenzen“ gebucht). | Ohne Rand kühlt eine Welt nie ab; mit Rand kühlt sie nur über die Ränder. |
 | T10 | **Temperaturgrenzen 5 K … 5000 K** für Werkzeuge (Heizen/Kühlen kappt dort, gebucht wird nur die tatsächlich zugeführte Energie). | Keine Plasma-/Tieftemperaturphysik. |
-| T12 | **Oberflächenkühlung (Standard in neuen Welten):** Jede nicht gasförmige Zelle gibt über Vorder- und Rückseite der 1 cm dicken Weltscheibe linear Wärme an 20 °C ab, q = 2·A·h·(T − 20 °C) mit h = 200 W/(m²·K) (Modellwert; real 5–25, erhöht als Ausgleich zur ×200 beschleunigten Wärmeleitung). Keine T⁴-Abstrahlung, kein Materialeinfluss. Gase sind ausgenommen, damit warmes Gas nur über Wände abkühlt. Als „Oberflächen“ gebucht, abschaltbar im Weltmenü. | Dauerverbraucher (Lampe, Heizelement) pendeln sich bei einer festen Temperatur ein. Kleine Heizleistungen erwärmen große Wassermengen nur wenig (100 W im Becken: einige K; zum Sieden etwa 1 kW). |
+| T12 | **Oberflächenkühlung (Standard in neuen Welten):** Jede nicht gasförmige Zelle gibt über Vorder- und Rückseite der 1 cm dicken Weltscheibe linear Wärme an 20 °C ab, q = 2·A·h·(T − 20 °C) mit h = 200 W/(m²·K) (Modellwert; real 5–25, erhöht als Ausgleich zur ×200 beschleunigten Wärmeleitung). Keine T⁴-Abstrahlung, kein Materialeinfluss. Gase sind ausgenommen, damit warmes Gas nur über Wände abkühlt. Als „Oberflächen“ gebucht, abschaltbar im Weltmenü. | Dauerverbraucher (Lampe, Heizelement) pendeln sich bei einer festen Temperatur ein. Gemessen mit Kabel nach 15 min Modellzeit: Heizelement 100 W frei in Luft ≈ 200 °C; im 19×8-Wasserbecken erwärmen 100 W auf ≈ 36 °C, 300 W auf ≈ 68 °C; 1 kW erzeugt Dampf, das Heizelement überhitzt dabei aber nach einigen Minuten. |
 | T13 | **Kabel** ist eine über die Zelle gemittelte Kupferader 1,5 mm² mit Mantel (λ = 6 W/(m·K), isotrop). Massives Kupfer (λ = 400) bleibt für Stromschienen und Kühlkörper. | Wärme läuft entlang von Kabeln trotzdem schneller als real (×200), aber kaum noch von Bauteil zu Bauteil. |
 | T11 | **Glühfarbe und Temperaturansicht** sind Darstellung (Farbskala), keine Strahlungsberechnung. | – |
-| T12 | Undo stellt auch das Wärmefeld wieder her; die Differenz wird als externer Eingriff gebucht. | – |
+| T14 | Undo stellt auch das Wärmefeld wieder her; die Differenz wird als externer Eingriff gebucht. | – |
 
 ## M3 – Elektrik (Gleichstrom)
 
@@ -55,6 +55,21 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | E12 | **Ströme in Leitungen** sind nur anzeigbar, wo sie eindeutig aus den Bauteilströmen folgen (baumförmiges Leitungsstück, höchstens eine Masse daran). In Maschen ist die Aufteilung bei idealen Leitern unbestimmt; dort werden keine Strompunkte gezeigt. Das Tempo der Punkte ist logarithmisch und nur qualitativ. | Anzeige, keine Physik. |
 | E13 | **Verschieben/Drehen** ist ein externer Eingriff: alte Gehäusezellen werden Luft, neue Zellen werden ersetzt (Material dort geht wie beim Malen verloren), die Gehäusetemperatur wird mitgenommen. Nachgezogene Leitungen sind einfache L-Wege und können andere Leitungen berühren (Vorschau zeigt sie). | Alles als „Werkzeuge“ gebucht. |
 | E11 | **Quasistatisch:** Das Netz wird jeden Tick als Gleichstromnetz gelöst; keine Kapazitäten, Induktivitäten, Ein-/Ausschaltvorgänge, kein Wechselstrom. | Schaltvorgänge wirken sofort. |
+
+## M4 – Mechanik
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| W1 | **Wellen sind starr, masselos gelagert und unzerbrechlich.** Zusammenhängende Wellenzellen haben eine gemeinsame Drehzahl. | Keine Torsion, kein Wellenbruch, keine Höchstdrehzahl; das übertragene Moment entlang einer Welle wird nicht angezeigt. |
+| W2 | **Knicke und Abzweigungen** wirken wie verlustfreie Winkelgetriebe 1:1, der Drehsinn wird dabei durchgereicht. | Wellen lassen sich wie Leitungen verlegen; Drehsinn um Ecken ist Vereinbarung. |
+| W3 | **Reibung ist konstantes Moment** (Lager, Maschinen, Bremse, Kupplung). Unter 0,01 rad/s Schlupf wächst es linear (regularisierte Haftreibung). | Eine haltende Bremse kriecht mit höchstens 0,1 U/min. Keine Losbrechmomente. |
+| W4 | **Implizites Euler-Verfahren** (Δt = 1/30 s), stabil für jede Trägheit. Es entzieht der Drehung je Tick ½·J·(Δω)²; dieser Betrag wird als Wärme in Welle und Gehäuse gebucht. | Anlauf und Abbremsen haben kleine zusätzliche Verluste (bei 1 s Anlaufzeit rund 1–2 %); die Energiebilanz bleibt exakt. |
+| W5 | **Motor = Generator:** Gleichstrommaschine mit konstanter Erregung, i = (U − k·ω)/R, M = k·i. Keine Induktivität, keine Eisenverluste, kein Kommutator. | Anlaufstrom springt sofort auf U/R. |
+| W6 | **Antrieb** ist eine externe Quelle mit Solldrehzahl und Momentgrenze, bis Turbinen existieren (M6). Seine Arbeit wird als „Antriebe“ gebucht. | – |
+| W7 | **Getriebe** drehen auf beiden Seiten im gleichen Sinn; Verlust = (1 − η) der übertragenen Leistung, kein Leerlaufverlust. Widersprüchliche parallele Getriebe blockieren. | – |
+| W8 | **Verbinden verschieden schneller Wellen** ist ein unelastischer Stoß: Drehimpuls bleibt erhalten, die Energiedifferenz wird Wärme. | – |
+| W9 | Ist das gekoppelte Netz unlösbar (z. B. kurzgeschlossene ideale Quelle an derselben Maschine), behält die Welle ihre Drehzahl. | Warnstatus, keine erfundenen Werte. |
+| W10 | **Darstellung in Zeitlupe:** Rillen und Drehmarken laufen logarithmisch zur Drehzahl um. | Die echte Drehzahl steht in Inspektor und Mechanikansicht. |
 
 ## Bedienung / Plattform
 

@@ -1,7 +1,18 @@
-import type { ComponentDefinition } from '../../engine/electric/types';
+import type { ComponentDefinition, ParamSpec } from '../../engine/electric/types';
+
+function machineParams(voltage: number, rpm: number, resistance: number, inertia: number, friction: number): ParamSpec[] {
+  return [
+    { key: 'ratedVoltage', label: 'Nennspannung', unit: 'V', min: 0.1, max: 1000, default: voltage },
+    { key: 'ratedRpm', label: 'Leerlaufdrehzahl', unit: 'U/min', min: 10, max: 20000, default: rpm },
+    { key: 'resistance', label: 'Wicklungswiderstand', unit: 'Ω', min: 0.001, max: 1000, default: resistance },
+    { key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: inertia },
+    { key: 'friction', label: 'Reibmoment', unit: 'N·m', min: 0.0001, max: 100, default: friction },
+  ];
+}
 
 /**
- * Bauteilkatalog M3 (Gleichstrom). Werte sind Modellwerte.
+ * Bauteilkatalog: M3 Gleichstrom, M4 Mechanik. Werte sind Modellwerte.
+ * Mechanische Bauteile: Wellenseite A links, B rechts (Motor/Generator: Welle quer zur Mitte).
  * Zweipolige Bauteile: Port A links, Port B rechts (bei Drehung 0).
  * Quellen und Voltmeter: B ist der Pluspol.
  */
@@ -10,6 +21,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'supply',
     name: 'Netzteil',
     model: 'source',
+    category: 'electric',
     length: 3,
     params: [
       { key: 'voltage', label: 'Spannung', unit: 'V', min: 0, max: 1000, default: 12 },
@@ -24,6 +36,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'battery',
     name: 'Batterie',
     model: 'battery',
+    category: 'electric',
     length: 3,
     params: [
       { key: 'voltage', label: 'Leerlaufspannung', unit: 'V', min: 0.1, max: 1000, default: 12 },
@@ -39,6 +52,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'resistor',
     name: 'Widerstand',
     model: 'resistor',
+    category: 'electric',
     length: 3,
     params: [{ key: 'resistance', label: 'Widerstand', unit: 'Ω', min: 0.001, max: 1e9, default: 6 }],
     color: [150, 120, 80],
@@ -50,6 +64,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'lamp',
     name: 'Lampe',
     model: 'lamp',
+    category: 'electric',
     length: 3,
     params: [
       { key: 'ratedVoltage', label: 'Nennspannung', unit: 'V', min: 0.1, max: 1000, default: 12 },
@@ -64,6 +79,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'heater',
     name: 'Heizelement',
     model: 'heater',
+    category: 'electric',
     length: 3,
     params: [
       { key: 'ratedVoltage', label: 'Nennspannung', unit: 'V', min: 0.1, max: 1000, default: 12 },
@@ -78,6 +94,8 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'switch',
     name: 'Schalter',
     model: 'switch',
+    category: 'electric',
+    toggle: ['Einschalten', 'Ausschalten'],
     length: 3,
     params: [],
     color: [90, 90, 100],
@@ -89,6 +107,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'fuse',
     name: 'Sicherung',
     model: 'fuse',
+    category: 'electric',
     length: 3,
     params: [{ key: 'ratedCurrent', label: 'Auslösestrom', unit: 'A', min: 0.01, max: 1000, default: 5 }],
     color: [140, 140, 150],
@@ -100,6 +119,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'voltmeter',
     name: 'Voltmeter',
     model: 'voltmeter',
+    category: 'electric',
     length: 3,
     params: [],
     color: [50, 110, 130],
@@ -111,6 +131,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'ammeter',
     name: 'Amperemeter',
     model: 'ammeter',
+    category: 'electric',
     length: 3,
     params: [],
     color: [130, 80, 120],
@@ -122,6 +143,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     key: 'ground',
     name: 'Masse',
     model: 'ground',
+    category: 'electric',
     length: 1,
     params: [],
     color: [80, 80, 80],
@@ -129,8 +151,136 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     maxTemperatureK: 2000,
     description: 'Bezugspunkt 0 V. Alle Massepunkte sind miteinander verbunden. Verbindet sich mit Leitern auf allen vier Seiten.',
   },
+  {
+    key: 'motor',
+    name: 'Motor',
+    model: 'machine',
+    category: 'mechanic',
+    length: 3,
+    params: machineParams(12, 3000, 0.5, 0.002, 0.005),
+    color: [60, 110, 140],
+    symbol: 'M',
+    maxTemperatureK: 430,
+    description: 'Gleichstrommaschine. Pluspol rechts: dreht im Uhrzeigersinn. Wird die Welle angetrieben, liefert sie Strom (Generatorbetrieb). Blockiert fließt U/R – sie wird schnell heiß. Welle quer zur Mitte.',
+  },
+  {
+    key: 'generator',
+    name: 'Generator',
+    model: 'machine',
+    category: 'mechanic',
+    length: 3,
+    params: machineParams(12, 1500, 0.3, 0.004, 0.01),
+    color: [70, 130, 90],
+    symbol: 'G',
+    maxTemperatureK: 430,
+    description: 'Gleichstrommaschine, für niedrigere Drehzahl ausgelegt. Leerlaufspannung proportional zur Drehzahl; der abgegebene Strom bremst die Welle. Pluspol rechts bei Drehung im Uhrzeigersinn. Gleiches Modell wie der Motor.',
+  },
+  {
+    key: 'drive',
+    name: 'Antrieb',
+    model: 'drive',
+    category: 'mechanic',
+    toggle: ['Einschalten', 'Ausschalten'],
+    length: 3,
+    params: [
+      { key: 'rpm', label: 'Solldrehzahl', unit: 'U/min', min: -10000, max: 10000, default: 1500 },
+      { key: 'maxTorque', label: 'Max. Drehmoment', unit: 'N·m', min: 0.001, max: 1000, default: 0.5 },
+    ],
+    color: [140, 90, 60],
+    symbol: 'D',
+    maxTemperatureK: 500,
+    description: 'Externer Antrieb (Kurbel, Prüfstand) mit begrenztem Drehmoment. Reicht es nicht, sinkt die Drehzahl. Die Arbeit wird als externe Zufuhr gebucht. Aus: läuft frei mit.',
+  },
+  {
+    key: 'flywheel',
+    name: 'Schwungrad',
+    model: 'flywheel',
+    category: 'mechanic',
+    length: 3,
+    params: [{ key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: 0.02 }],
+    color: [100, 100, 115],
+    symbol: 'J',
+    maxTemperatureK: 900,
+    description: 'Speichert Rotationsenergie ½·J·ω² und glättet die Drehzahl. Selbst reibungsfrei; Reibung kommt aus Lagern und Maschinen.',
+  },
+  {
+    key: 'gear',
+    name: 'Getriebe',
+    model: 'gear',
+    category: 'mechanic',
+    length: 3,
+    params: [
+      { key: 'ratio', label: 'Übersetzung n(A)/n(B)', unit: ': 1', min: 0.05, max: 20, default: 2 },
+      { key: 'efficiency', label: 'Wirkungsgrad', unit: '', min: 0.5, max: 1, default: 0.95 },
+    ],
+    color: [120, 105, 70],
+    symbol: 'Z',
+    maxTemperatureK: 450,
+    description: 'Wandelt Drehzahl und Drehmoment: Seite B dreht n(A)/Übersetzung bei entsprechend höherem Moment. Verluste werden Wärme. Gleicher Drehsinn auf beiden Seiten.',
+  },
+  {
+    key: 'clutch',
+    name: 'Kupplung',
+    model: 'clutch',
+    category: 'mechanic',
+    toggle: ['Einrücken', 'Trennen'],
+    initialClosed: true,
+    length: 3,
+    params: [{ key: 'maxTorque', label: 'Max. Drehmoment', unit: 'N·m', min: 0.001, max: 1000, default: 5 }],
+    color: [110, 80, 120],
+    symbol: 'K',
+    maxTemperatureK: 600,
+    description: 'Verbindet zwei Wellen. Über dem maximalen Drehmoment rutscht sie durch und erwärmt sich.',
+  },
+  {
+    key: 'brake',
+    name: 'Bremse',
+    model: 'brake',
+    category: 'mechanic',
+    toggle: ['Bremsen', 'Lösen'],
+    length: 3,
+    params: [{ key: 'torque', label: 'Bremsmoment', unit: 'N·m', min: 0.001, max: 1000, default: 0.5 }],
+    color: [150, 60, 60],
+    symbol: 'X',
+    maxTemperatureK: 900,
+    description: 'Reibungsbremse. Wandelt Bewegungsenergie in Wärme und hält die Welle bis zum Bremsmoment fest.',
+  },
+  {
+    key: 'bearing',
+    name: 'Lager',
+    model: 'bearing',
+    category: 'mechanic',
+    length: 3,
+    params: [{ key: 'torque', label: 'Reibmoment', unit: 'N·m', min: 0.0001, max: 10, default: 0.01 }],
+    color: [85, 95, 105],
+    symbol: 'O',
+    maxTemperatureK: 500,
+    description: 'Drehlager mit konstantem Reibmoment. Frei laufende Wellen kommen dadurch zum Stillstand.',
+  },
+  {
+    key: 'load',
+    name: 'Arbeitslast',
+    model: 'mload',
+    category: 'mechanic',
+    length: 3,
+    params: [
+      { key: 'ratedRpm', label: 'Nenndrehzahl', unit: 'U/min', min: 1, max: 10000, default: 1500 },
+      { key: 'ratedPower', label: 'Nennleistung', unit: 'W', min: 0.01, max: 100000, default: 20 },
+    ],
+    color: [95, 115, 60],
+    symbol: 'P',
+    maxTemperatureK: 700,
+    description: 'Arbeitsmaschine (z. B. Rührwerk): Drehmoment proportional zur Drehzahl. Die aufgenommene Leistung wird im Gehäuse zu Wärme.',
+  },
 ];
 
+/**
+ * Schlupf (rad/s), bei dem Reibung, Kupplung und Antrieb ihr volles Moment erreichen.
+ * Darunter wächst das Moment linear (regularisierte Haftreibung, auch bei Stillstand definiert).
+ */
+export const SLIP_TOLERANCE = 0.01;
+/** Nachgiebigkeit der Zahnflanken (rad/s je N·m): macht parallele Getriebe eindeutig lösbar. */
+export const GEAR_COMPLIANCE = 1e-6;
 /** Kontaktwiderstand geschlossener Schalter (Ω). */
 export const SWITCH_RESISTANCE = 1e-3;
 /** Widerstand einer intakten Sicherung (Ω). */

@@ -3,7 +3,8 @@ import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
 import type { MaterialRegistry } from '../engine/materials/registry';
 import type { Camera } from '../input/camera';
 import type { Simulation } from '../engine/core/simulation';
-import { footprint, ports, type Rotation } from '../engine/electric/types';
+import { footprint, ports, shaftSides, type Rotation } from '../engine/electric/types';
+import { RPM } from '../engine/electric/network';
 import { computeWireFlows, type WireFlows } from '../engine/electric/wires';
 import { symbolLayers } from './symbols';
 
@@ -15,7 +16,7 @@ export type Preview =
   | { kind: 'circle'; cx: number; cy: number; r: number; diameter: number; filled: boolean }
   | { kind: 'marker'; x: number; y: number }
   | { kind: 'component'; key: string; x: number; y: number; rot: Rotation; valid: boolean; wires?: { cells: [number, number][]; blocked: boolean }[] }
-  /** Draht-Werkzeug: geplante Zellen, Sperren durch Bauteile, Anschlussstatus der Enden. */
+  /** Verbinden-Werkzeug: geplante Zellen, Sperren durch Bauteile, Anschlussstatus der Enden. */
   | { kind: 'wire'; cells: [number, number][]; blocked: boolean; ends: [boolean, boolean]; color: readonly [number, number, number] }
   /** Zu entfernendes Leitungssegment (Zellindizes). */
   | { kind: 'segment'; cells: number[] };
@@ -24,7 +25,7 @@ export type Preview =
 export const DETAIL_ZOOM = 5;
 
 const FIRE_SHADES = 32;
-export type ViewMode = 'material' | 'temperature' | 'electric';
+export type ViewMode = 'material' | 'temperature' | 'electric' | 'mechanic';
 
 /** Farbskala der Potentialansicht: −1 … 0 … +1 (relativ zu ±vmax). */
 export const POTENTIAL_STOPS: readonly [number, readonly [number, number, number]][] = [
@@ -70,6 +71,10 @@ export class Renderer {
   lastHasReference = false;
   private flows: WireFlows | null = null;
   private flowsKey = '';
+  /** Dargestellter Drehwinkel (Umdrehungen) je Wellenknoten; Zeitlupe, siehe spinSpeed. */
+  private spin = new Float64Array(0);
+  private lastNow = 0;
+  private spinTick = -1;
   private dpr = 1;
   private cssW = 1;
   private cssH = 1;
@@ -126,6 +131,11 @@ export class Renderer {
     const air = this.registry.airId;
     if (this.viewMode === 'electric') {
       this.fillElectric(sim);
+    } else if (this.viewMode === 'mechanic') {
+      for (let i = 0; i < grid.size; i++) {
+        const c = lut[(mat[i]! << 8) | variant[i]!]!;
+        px[i] = this.registry.shaft[mat[i]!] === 1 ? c : mix(c, 0xff0a0c0f, 0.7);
+      }
     } else if (this.viewMode === 'temperature') {
       const tl = this.tempLut;
       const ta = this.tempLutAir;
@@ -167,7 +177,11 @@ export class Renderer {
     ctx.lineWidth = 1;
     ctx.strokeRect(o.x - 0.5, o.y - 0.5, grid.width * z + 1, grid.height * z + 1);
     const now = performance.now() / 1000;
-    if (this.viewMode !== 'temperature') this.drawWires(sim, camera, now);
+    this.advanceSpin(sim, now);
+    if (this.viewMode !== 'temperature') {
+      this.drawWires(sim, camera, now);
+      this.drawShafts(sim, camera);
+    }
     this.drawComponents(sim, camera, now);
     this.drawPreview(camera, preview, sim);
   }
@@ -180,6 +194,104 @@ export class Renderer {
       this.flowsKey = key;
     }
     return this.flows;
+  }
+
+  /** Führt die dargestellten Drehwinkel nach; steht bei Pause still, weil sich dann nichts dreht. */
+  private advanceSpin(sim: Simulation, now: number): void {
+    const el = sim.electric;
+    if (this.spin.length !== el.shafts.length) this.spin = new Float64Array(el.shafts.length);
+    const dt = sim.tick !== this.spinTick ? Math.min(0.1, now - this.lastNow) : 0;
+    this.spinTick = sim.tick;
+    this.lastNow = now;
+    for (let k = 0; k < this.spin.length; k++) this.spin[k] = (this.spin[k]! + spinSpeed(el.shaftOmega[k]! / RPM) * dt) % 1;
+  }
+
+  /**
+   * Wellen ab DETAIL_ZOOM als runder Stab. Zwei gegenüberliegende Längsrillen wandern quer
+   * über die sichtbare Vorderseite: Richtung = Drehsinn, Tempo logarithmisch zur Drehzahl.
+   */
+  private drawShafts(sim: Simulation, camera: Camera): void {
+    const z = camera.zoom;
+    if (z < DETAIL_ZOOM) return;
+    const g = sim.grid;
+    const W = g.width;
+    const el = sim.electric;
+    const cs = el.cellShaft;
+    const [x0, y0, x1, y1] = this.visibleRange(camera, W, g.height);
+    const portLinks = new Map<number, [number, number][]>();
+    for (const c of sim.components) {
+      for (const p of ports(sim.catalog.def(c.key), c)) {
+        if (p.kind !== 'mech') continue;
+        const [ox, oy] = p.outward[0]!;
+        if (!g.inBounds(ox, oy)) continue;
+        const list = portLinks.get(g.index(ox, oy)) ?? [];
+        list.push([p.cell[0] - ox, p.cell[1] - oy]);
+        portLinks.set(g.index(ox, oy), list);
+      }
+    }
+    const bg = new Path2D();
+    const rod = new Path2D();
+    const light = new Path2D();
+    const grooves: { p: Path2D; a: number }[] = [];
+    const byNode = new Map<number, { p: Path2D; a: number; off: number }[]>();
+    const r = z * 0.32;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * W + x;
+        const n = cs[i]!;
+        if (n < 0) continue;
+        const s = camera.worldToScreen(x, y);
+        bg.rect(s.x, s.y, z, z);
+        const cx = s.x + z / 2;
+        const cy = s.y + z / 2;
+        let marks = byNode.get(n);
+        if (!marks) {
+          marks = [];
+          for (const h of [0, 0.5]) {
+            const ph = (this.spin[n]! + h) * 2 * Math.PI;
+            if (Math.sin(ph) <= 0) continue;
+            const m = { p: new Path2D(), a: 0.25 + 0.75 * Math.sin(ph), off: -Math.cos(ph) * r * 0.9 };
+            marks.push(m);
+            grooves.push(m);
+          }
+          byNode.set(n, marks);
+        }
+        const dirs: [number, number][] = [...(portLinks.get(i) ?? [])];
+        if (x > 0 && cs[i - 1] === n) dirs.push([-1, 0]);
+        if (x < W - 1 && cs[i + 1] === n) dirs.push([1, 0]);
+        if (y > 0 && cs[i - W] === n) dirs.push([0, -1]);
+        if (y < g.height - 1 && cs[i + W] === n) dirs.push([0, 1]);
+        rod.rect(cx - r, cy - r, 2 * r, 2 * r);
+        if (dirs.length === 0) dirs.push([1, 0], [-1, 0]);
+        for (const [dx, dy] of dirs) {
+          const h = z / 2;
+          const ex = cx + dx * h;
+          const ey = cy + dy * h;
+          rod.rect(Math.min(cx, ex) - (dy !== 0 ? r : 0), Math.min(cy, ey) - (dx !== 0 ? r : 0), dx !== 0 ? h : 2 * r, dy !== 0 ? h : 2 * r);
+          const line = (p: Path2D, off: number): void => {
+            p.moveTo(cx + (dy !== 0 ? -off : 0), cy + (dx !== 0 ? off : 0));
+            p.lineTo(ex + (dy !== 0 ? -off : 0), ey + (dx !== 0 ? off : 0));
+          };
+          line(light, -r * 0.35);
+          for (const m of marks) line(m.p, m.off);
+        }
+      }
+    }
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12,14,18,0.72)';
+    ctx.fill(bg);
+    ctx.fillStyle = '#8b97a5';
+    ctx.fill(rod);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = r * 0.5;
+    ctx.stroke(light);
+    ctx.lineWidth = Math.max(1, z * 0.12);
+    for (const m of grooves) {
+      ctx.strokeStyle = `rgba(28,34,42,${m.a})`;
+      ctx.stroke(m.p);
+    }
+    ctx.restore();
   }
 
   /** Sichtbarer Zellbereich (inklusive). */
@@ -210,6 +322,7 @@ export class Renderer {
     const portLinks = new Map<number, number[]>();
     for (const c of sim.components) {
       for (const p of ports(sim.catalog.def(c.key), c)) {
+        if (p.kind !== 'el') continue;
         for (const [ox, oy] of p.outward) {
           if (!g.inBounds(ox, oy)) continue;
           const o = g.index(ox, oy);
@@ -364,6 +477,7 @@ export class Renderer {
     const ctx = this.ctx;
     const z = camera.zoom;
     const elec = this.viewMode === 'electric';
+    const mechView = this.viewMode === 'mechanic';
     const temp = this.viewMode === 'temperature';
     const detail = z >= DETAIL_ZOOM;
     ctx.save();
@@ -428,7 +542,7 @@ export class Renderer {
         if (def.model === 'lamp') accent = lit > 0.02 ? `rgb(255,${(200 + 50 * lit) | 0},${(90 + 120 * lit) | 0})` : '#a89a70';
         if (def.model === 'heater') accent = `rgb(${(170 + 85 * hot) | 0},${(120 - 60 * hot) | 0},${(90 - 50 * hot) | 0})`;
         if (def.model === 'source' || def.model === 'battery') accent = '#ff9a7a';
-        for (const l of symbolLayers(def.model, { closed: c.closed, blown: c.blown })) {
+        for (const l of symbolLayers(def.model, { closed: c.closed, blown: c.blown, letter: def.symbol })) {
           const col = l.role === 'accent' ? accent : line;
           const p = new Path2D(l.d);
           if (l.fill) {
@@ -440,6 +554,17 @@ export class Renderer {
             ctx.stroke(p);
           }
         }
+        // Drehmarke: läuft im Takt der Welle um (gleiche Zeitlupe wie die Rillen)
+        const sn = sim.electric.shaftNodesOf(c.id) ?? [];
+        sn.forEach((node, side) => {
+          const a = (this.spin[node] ?? 0) * 2 * Math.PI;
+          const mx = sn.length === 2 ? (side === 0 ? 5 : 25) : def.model === 'machine' || def.model === 'drive' || def.model === 'mload' ? 15 : 24;
+          const mr = mx === 15 ? 4.5 : 2.6;
+          ctx.fillStyle = '#7fd4ff';
+          ctx.beginPath();
+          ctx.arc(mx + Math.cos(a) * mr, 5 + Math.sin(a) * mr, 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        });
         ctx.restore();
       }
       if (c.broken) {
@@ -459,9 +584,13 @@ export class Renderer {
           const o = p.outward[0]!;
           const m = camera.worldToScreen((p.cell[0] + o[0]) / 2 + 0.5, (p.cell[1] + o[1]) / 2 + 0.5);
           ctx.fillStyle = conn[k] ? '#5fd38d' : '#f0a030';
-          ctx.beginPath();
-          ctx.arc(m.x, m.y, Math.max(1.5, Math.min(4, z * 0.22)), 0, Math.PI * 2);
-          ctx.fill();
+          const pr = Math.max(1.5, Math.min(4, z * 0.22));
+          if (p.kind === 'mech') ctx.fillRect(m.x - pr, m.y - pr, 2 * pr, 2 * pr);
+          else {
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, pr, 0, Math.PI * 2);
+            ctx.fill();
+          }
         });
       }
       // Strom durch das Bauteil (Elektrikansicht): laufende Punkte von A nach B
@@ -485,7 +614,10 @@ export class Renderer {
       let label: string | null = null;
       if (def.model === 'voltmeter') label = res && res.reading !== null ? `${fmt(res.reading)} V` : '— V';
       else if (def.model === 'ammeter') label = res && res.reading !== null && res.status !== 'invalid' ? `${fmt(res.reading)} A` : '— A';
-      else if (elec && res && def.model !== 'ground') label = res.status === 'invalid' ? '⚠' : `${fmt(Math.abs(res.i))} A`;
+      else if (mechView && res && shaftSides(def.model) > 0) {
+        const n = c.omega.map((w) => `${Math.round(w / RPM)}`);
+        label = res.status === 'invalid' ? '⚠' : `${shaftSides(def.model) === 2 ? n.join('→') : n[0]!} U/min`;
+      } else if (elec && res && def.model !== 'ground' && (def.category === 'electric' || def.model === 'machine')) label = res.status === 'invalid' ? '⚠' : `${fmt(Math.abs(res.i))} A`;
       if (label && z >= 3) {
         ctx.font = '600 11px ui-monospace, Menlo, monospace';
         const tw = ctx.measureText(label).width + 6;
@@ -601,8 +733,8 @@ export class Renderer {
           ctx.fillRect(s.x, s.y, z, z);
           ctx.strokeRect(s.x + 0.5, s.y + 0.5, z - 1, z - 1);
         }
-        ctx.fillStyle = '#5fd38d';
         for (const port of ports(def, p)) {
+          ctx.fillStyle = port.kind === 'mech' ? '#7fd4ff' : '#5fd38d';
           for (const o of port.outward) {
             const s = camera.worldToScreen(o[0] + 0.5, o[1] + 0.5);
             ctx.beginPath();
@@ -649,6 +781,13 @@ function buildFirePalette(): Uint32Array {
 /** Darstellungstempo der Strompunkte in Zellen/s: logarithmisch im Strombetrag (rein qualitativ). */
 export function flowSpeed(absI: number): number {
   return Math.max(0.35, Math.min(6, 1.5 + 1.2 * Math.log10(absI)));
+}
+
+/** Darstellungstempo der Drehung in Umdrehungen/s (Zeitlupe, logarithmisch; Vorzeichen = Drehsinn). */
+export function spinSpeed(rpm: number): number {
+  const a = Math.abs(rpm);
+  if (a < 0.5) return 0;
+  return Math.sign(rpm) * Math.max(0.1, Math.min(2, 0.1 + 0.4 * Math.log10(a)));
 }
 
 function fmt(v: number): string {

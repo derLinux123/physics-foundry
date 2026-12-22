@@ -2,8 +2,8 @@ import { MATERIALS } from '../../content/materials';
 import { CONTACT_RULES } from '../../content/materials/reactions';
 import { FUSE_TRIP_TICKS } from '../../content/components';
 import { ComponentCatalog, getDefaultCatalog } from '../electric/catalog';
-import { ElectricNetwork } from '../electric/network';
-import { cloneComponent, footprint, ports, type ComponentInstance, type Rotation } from '../electric/types';
+import { ElectricNetwork, noTotals } from '../electric/network';
+import { cloneComponent, footprint, kineticEnergy, ports, shaftSides, sideInertia, type ComponentInstance, type Rotation } from '../electric/types';
 import { stepMovement } from '../grid/movement';
 import { forCircle, forFloodRegion, forRect, forStroke, orthoRoute } from '../grid/shapes';
 import { wireSegment } from '../electric/wires';
@@ -49,6 +49,8 @@ export interface WorldSnapshot {
   grid: GridSnapshot;
   components: ComponentInstance[];
   nextComponentId: number;
+  /** Drehende Wellenzellen: Index und Winkelgeschwindigkeit. */
+  shafts: [number, number][];
 }
 
 let defaultRegistry: MaterialRegistry | null = null;
@@ -63,7 +65,7 @@ export function getDefaultRegistry(): MaterialRegistry {
  *  2. Rasterbewegung (Schwerkraft, Dichte, Begrenzungen)
  *  3. lokale Kontaktreaktionen (datengetrieben)
  *  4. Verbrennung (Zündung, Wärmefreisetzung, Abbrand)
- *  5. Elektrisches Netz: Lösung (MNA), Joulesche Wärme ins Raster, Batterien, Sicherungen
+ *  5. Elektrik und Wellen gekoppelt lösen (MNA), Verlustwärme ins Raster, Batterien, Sicherungen, Drehzahlen
  *  6. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
  *  7. Telemetrie: Bestand, Masse, Energie
  */
@@ -78,6 +80,8 @@ export class Simulation {
   components: ComponentInstance[] = [];
   nextComponentId = 1;
   readonly electric: ElectricNetwork;
+  /** Winkelgeschwindigkeit je Wellenzelle (rad/s); 0 für alle anderen Zellen. */
+  readonly shaftOmega: Float64Array;
   /** Hinweise aus Eingriffen (z. B. „Platz belegt“), von der UI abzuholen. */
   readonly notices: string[] = [];
   /** Kumulierte Umwandlungsstatistik seit Weltbeginn. */
@@ -95,6 +99,7 @@ export class Simulation {
     this.catalog = opts.catalog ?? getDefaultCatalog();
     this.grid = new WorldGrid(opts.width, opts.height);
     this.electric = new ElectricNetwork(this.grid.size);
+    this.shaftOmega = new Float64Array(this.grid.size);
     this.grid.mass.fill(this.registry.paintMass[this.registry.airId]!);
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
     this.seed = opts.seed >>> 0;
@@ -116,6 +121,7 @@ export class Simulation {
   resetBalances(): void {
     this.ledger.resetBaseline(this.grid.material, this.systemEnergy(), totalMass(this.grid));
     this.ledger.energyStored = this.storedEnergy();
+    this.ledger.energyKinetic = this.kineticEnergy();
   }
 
   /** In Batterien gespeicherte Energie (J). */
@@ -125,9 +131,19 @@ export class Simulation {
     return e;
   }
 
-  /** Gesamtenergie des Systems: Enthalpie des Rasters + Batteriespeicher (J). */
+  /** Rotationsenergie aller Wellen und Bauteile (J). */
+  kineticEnergy(): number {
+    let e = 0;
+    const w = this.shaftOmega;
+    for (let i = 0; i < w.length; i++) if (w[i] !== 0) e += w[i]! * w[i]!;
+    e *= 0.5 * MODEL.shaftInertia;
+    for (const c of this.components) e += kineticEnergy(this.catalog.def(c.key), c);
+    return e;
+  }
+
+  /** Gesamtenergie des Systems: Enthalpie des Rasters + Batteriespeicher + Rotation (J). */
   systemEnergy(): number {
-    return totalEnergy(this.grid, this.registry) + this.storedEnergy();
+    return totalEnergy(this.grid, this.registry) + this.storedEnergy() + this.kineticEnergy();
   }
 
   component(id: number): ComponentInstance | undefined {
@@ -182,7 +198,8 @@ export class Simulation {
   private updateTelemetry(): void {
     this.ledger.recount(this.grid.material);
     this.ledger.energyStored = this.storedEnergy();
-    this.ledger.energyNow = totalEnergy(this.grid, this.registry) + this.ledger.energyStored;
+    this.ledger.energyKinetic = this.kineticEnergy();
+    this.ledger.energyNow = totalEnergy(this.grid, this.registry) + this.ledger.energyStored + this.ledger.energyKinetic;
     this.ledger.massNow = totalMass(this.grid);
   }
 
@@ -266,8 +283,12 @@ export class Simulation {
         if (!comp) return;
         const v = this.catalog.clampParam(comp.key, c.param, c.value);
         if (v === null) return;
+        const def = this.catalog.def(comp.key);
+        const k0 = kineticEnergy(def, comp);
         comp.params[c.param] = v;
-        if (this.catalog.def(comp.key).model === 'battery') {
+        // Geändertes Trägheitsmoment bei Drehung: Energieänderung ist ein externer Eingriff.
+        this.ledger.energyExternal += kineticEnergy(def, comp) - k0;
+        if (def.model === 'battery') {
           const cap = comp.params.capacityWh! * 3600;
           if (comp.charge > cap) {
             // Kapazität verkleinert: überzählige Ladung verlässt das System (externer Eingriff).
@@ -279,7 +300,7 @@ export class Simulation {
       }
       case 'component-toggle': {
         const comp = this.component(c.id);
-        if (comp && this.catalog.def(comp.key).model === 'switch') comp.closed = !comp.closed;
+        if (comp && this.catalog.def(comp.key).toggle) comp.closed = !comp.closed;
         return;
       }
       case 'component-reset': {
@@ -294,7 +315,9 @@ export class Simulation {
   }
 
   snapshot(): WorldSnapshot {
-    return { grid: this.grid.snapshot(), components: this.components.map(cloneComponent), nextComponentId: this.nextComponentId };
+    const shafts: [number, number][] = [];
+    for (let i = 0; i < this.shaftOmega.length; i++) if (this.shaftOmega[i] !== 0) shafts.push([i, this.shaftOmega[i]!]);
+    return { grid: this.grid.snapshot(), components: this.components.map(cloneComponent), nextComponentId: this.nextComponentId, shafts };
   }
 
   // --- Elektrik ------------------------------------------------------------
@@ -322,11 +345,12 @@ export class Simulation {
       y,
       rot,
       params,
-      closed: false,
+      closed: def.initialClosed ?? false,
       blown: false,
       broken: false,
       charge: def.model === 'battery' ? params.capacityWh! * 3600 : 0,
       overTicks: 0,
+      omega: [0, 0],
     };
     const housing = this.registry.id('housing');
     for (const [cx, cy] of cells) {
@@ -353,15 +377,15 @@ export class Simulation {
       g.comp[i] = 0;
       this.paintIndex(i, this.registry.airId, true);
     }
-    this.ledger.energyExternal -= comp.charge;
+    this.ledger.energyExternal -= comp.charge + kineticEnergy(this.catalog.def(comp.key), comp);
     this.electric.results.delete(id);
     this.electric.dirty = true;
   }
 
   /**
    * Plant das Verschieben/Drehen eines Bauteils, ohne etwas zu ändern (auch für die Vorschau).
-   * Leitungen werden nur für Ports nachgezogen, die vorher an einer freien Leiterzelle lagen
-   * und deren neue Außenzelle noch kein Leiter ist. Die Route verlässt den Port in seiner Achse.
+   * Leitungen bzw. Wellen werden nur für Ports nachgezogen, die vorher an einer passenden freien
+   * Zelle lagen und deren neue Außenzelle noch nicht verbunden ist. Die Route verlässt den Port in seiner Achse.
    */
   planMove(id: number, x: number, y: number, rot: Rotation, rewire: boolean): MovePlan {
     const g = this.grid;
@@ -379,28 +403,31 @@ export class Simulation {
     const wires: MovePlan['wires'] = [];
     if (rewire) {
       const inNew = new Set(cells.map(([cx, cy]) => g.index(cx, cy)));
-      const isFreeConductor = (px: number, py: number): boolean => {
+      const isFreeConductor = (px: number, py: number, mask: Uint8Array): boolean => {
         if (!g.inBounds(px, py)) return false;
         const i = g.index(px, py);
-        return g.comp[i] === 0 && reg.conductor[g.material[i]!] === 1;
+        return g.comp[i] === 0 && mask[g.material[i]!] === 1;
       };
       const oldPorts = ports(def, comp);
       const newPorts = ports(def, { x, y, rot });
       oldPorts.forEach((op, k) => {
         const np = newPorts[k]!;
+        const mask = op.kind === 'el' ? reg.conductor : reg.shaft;
+        const other = op.kind === 'el' ? reg.shaft : reg.conductor;
         // Masse: nur der erste angeschlossene Nachbar wird nachgezogen.
         for (let j = 0; j < op.outward.length; j++) {
           const [ox, oy] = op.outward[j]!;
-          if (!isFreeConductor(ox, oy)) continue;
+          if (!isFreeConductor(ox, oy, mask)) continue;
           const [nx, ny] = np.outward[j]!;
           if (inNew.has(g.index(ox, oy)) || !g.inBounds(nx, ny)) break;
-          if (isFreeConductor(nx, ny) || (nx === ox && ny === oy)) break;
+          if (isFreeConductor(nx, ny, mask) || (nx === ox && ny === oy)) break;
           const horizontal = nx !== np.cell[0];
           const isBlocked = (route: [number, number][]): boolean =>
             route.some(([rx, ry]) => {
               if (!g.inBounds(rx, ry)) return true;
               const i = g.index(rx, ry);
-              if (inNew.has(i)) return true;
+              // Leitungen und Wellen dürfen sich nicht gegenseitig überschreiben.
+              if (inNew.has(i) || other[g.material[i]!] === 1) return true;
               const o = g.comp[i]!;
               return o !== 0 && o !== id;
             });
@@ -457,15 +484,85 @@ export class Simulation {
       addEnergy(g, reg, i, 0, null);
       l.energyExternal += cellEnergy(g, reg, i) - e0;
     });
-    for (const w of plan.wires) for (const [cx, cy] of w.cells) this.paint(cx, cy, w.material);
+    // Gesperrte Routen werden nicht gezogen (der Anschluss bleibt offen).
+    for (const w of plan.wires) if (!w.blocked) for (const [cx, cy] of w.cells) this.paint(cx, cy, w.material);
     this.electric.results.delete(id);
     this.electric.dirty = true;
   }
 
-  /** Löst das Netz (Topologie bei Bedarf neu), ohne Zeitfortschritt und ohne Buchung. */
+  /**
+   * Löst Elektrik und Wellen (Topologie bei Bedarf neu), ohne Zeitfortschritt. Beim Verbinden
+   * unterschiedlich schneller Wellen wird ihre Drehzahl ausgeglichen (siehe settleShafts).
+   */
   solveElectric(): void {
-    if (this.electric.dirty) this.electric.rebuild(this.grid, this.registry, this.components, this.catalog);
+    if (this.electric.dirty) {
+      this.electric.rebuild(this.grid, this.registry, this.components, this.catalog);
+      this.settleShafts();
+    }
     this.electric.solve(this.components, this.catalog, MODEL.dtS);
+  }
+
+  /**
+   * Nach einem Neuaufbau: Jede Welle erhält eine gemeinsame Drehzahl. Treffen verschieden
+   * schnelle Teile aufeinander, bleibt der Drehimpuls erhalten und die Differenz der
+   * Rotationsenergie wird Wärme (unelastischer Stoß).
+   */
+  private settleShafts(): void {
+    const el = this.electric;
+    el.shafts.forEach((s, k) => {
+      let J = 0;
+      let L = 0;
+      let e0 = 0;
+      let first = NaN;
+      let equal = true;
+      const visit = (j: number, w: number): void => {
+        J += j;
+        L += j * w;
+        e0 += 0.5 * j * w * w;
+        if (Number.isNaN(first)) first = w;
+        else if (w !== first) equal = false;
+      };
+      for (const i of s.cells) visit(MODEL.shaftInertia, this.shaftOmega[i]!);
+      for (const m of s.members) visit(sideInertia(m.def, m.comp), m.comp.omega[m.side]);
+      const w = equal ? first : L / J;
+      this.setShaftSpeed(k, w);
+      if (!equal) this.heatShaft(k, e0 - 0.5 * J * w * w);
+    });
+  }
+
+  private setShaftSpeed(k: number, w: number): void {
+    const s = this.electric.shafts[k]!;
+    this.electric.shaftOmega[k] = w;
+    for (const i of s.cells) this.shaftOmega[i] = w;
+    for (const m of s.members) {
+      m.comp.omega[m.side] = w;
+      if (shaftSides(m.def.model) === 1) m.comp.omega[1] = w;
+    }
+  }
+
+  /** Verteilt Reibungswärme gleichmäßig auf Wellenzellen und Gehäuse einer Welle. */
+  private heatShaft(k: number, joule: number): void {
+    if (joule === 0) return;
+    const g = this.grid;
+    const s = this.electric.shafts[k]!;
+    const cells = [...s.cells];
+    for (const m of s.members) for (const [x, y] of footprint(m.def, m.comp)) cells.push(g.index(x, y));
+    for (const i of cells) addEnergy(g, this.registry, i, joule / cells.length, this.reactions);
+    this.ledger.frictionHeat += joule;
+  }
+
+  /**
+   * Übernimmt die gelösten Drehzahlen. Das implizite Verfahren nimmt der Rotation je Tick
+   * zusätzlich ½·J·(Δω)² ab; dieser Betrag geht nicht verloren, sondern wird Wärme.
+   */
+  private stepShafts(): void {
+    const el = this.electric;
+    for (let k = 0; k < el.shafts.length; k++) {
+      const dw = el.shaftNext[k]! - el.shaftOmega[k]!;
+      if (dw === 0) continue;
+      this.setShaftSpeed(k, el.shaftNext[k]!);
+      this.heatShaft(k, 0.5 * el.shaftJ[k]! * dw * dw);
+    }
   }
 
   /** Schritt 5: Netz lösen und Energieflüsse eines Ticks buchen. */
@@ -474,8 +571,11 @@ export class Simulation {
     const dt = MODEL.dtS;
     if (this.components.length === 0) {
       this.electric.results.clear();
-      this.electric.totals = { supplyW: 0, batteryW: 0, lossW: 0 };
-      if (this.electric.dirty) this.electric.rebuild(g, this.registry, this.components, this.catalog);
+      this.electric.totals = noTotals();
+      if (this.electric.dirty) {
+        this.electric.rebuild(g, this.registry, this.components, this.catalog);
+        this.settleShafts();
+      }
       return;
     }
     // Übertemperatur zerstört Bauteile (dauerhaft offen).
@@ -510,7 +610,8 @@ export class Simulation {
         const cells = footprint(def, c);
         const share = heatJ / cells.length;
         for (const [x, y] of cells) addEnergy(g, this.registry, g.index(x, y), share, this.reactions);
-        l.electricHeat += heatJ;
+        l.electricHeat += heatJ - r.frictionHeat * dt;
+        l.frictionHeat += r.frictionHeat * dt;
       }
       if (def.model === 'fuse' && !c.blown) {
         if (Math.abs(r.i) > c.params.ratedCurrent!) {
@@ -519,7 +620,9 @@ export class Simulation {
         } else c.overTicks = 0;
       }
     }
+    this.stepShafts();
     l.energySupply += this.electric.totals.supplyW * dt;
+    l.energyDrive += this.electric.totals.driveW * dt;
   }
 
   private paint(x: number, y: number, m: number): void {
@@ -541,8 +644,14 @@ export class Simulation {
     }
     const old = g.material[i]!;
     if (old === m && !force) return;
-    if (reg.conductor[old] === 1 || reg.conductor[m] === 1) this.electric.dirty = true;
+    if (reg.conductor[old] === 1 || reg.conductor[m] === 1 || reg.shaft[old] === 1 || reg.shaft[m] === 1) this.electric.dirty = true;
     const l = this.ledger;
+    const w = this.shaftOmega[i]!;
+    if (w !== 0) {
+      // Entfernte Welle nimmt ihre Rotationsenergie mit.
+      l.energyExternal -= 0.5 * MODEL.shaftInertia * w * w;
+      this.shaftOmega[i] = 0;
+    }
     const e0 = cellEnergy(g, reg, i);
     const m0 = g.mass[i]!;
     l.external[old]!--;
@@ -601,6 +710,8 @@ export class Simulation {
     g.restore(s.grid);
     this.components = s.components.map(cloneComponent);
     this.nextComponentId = s.nextComponentId;
+    this.shaftOmega.fill(0);
+    for (const [i, w] of s.shafts) this.shaftOmega[i] = w;
     this.electric.dirty = true;
     l.recount(g.material);
     for (let m = 0; m < before.length; m++) l.external[m]! += l.counts[m]! - before[m]!;

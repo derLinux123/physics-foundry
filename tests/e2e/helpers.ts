@@ -14,6 +14,7 @@ type HookFn =
   | 'energyResidualRelative'
   | 'energyExternal'
   | 'viewMode'
+  | 'surfaceCooling'
   | 'components'
   | 'componentResult'
   | 'view'

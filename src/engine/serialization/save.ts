@@ -1,17 +1,17 @@
 import { getDefaultRegistry, Simulation } from '../core/simulation';
-import { footprint, type ComponentInstance, type Rotation } from '../electric/types';
+import { cloneComponent, footprint, shaftSides, type ComponentInstance, type Rotation } from '../electric/types';
 import { MAX_WORLD_SIZE, MIN_WORLD_SIZE } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 import { totalEnergy, totalMass } from '../thermal/energy';
 
 export const SAVE_FORMAT = 'physics-foundry-world';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 /** Obergrenze für importierte Dateien (Zeichen). */
 export const MAX_SAVE_CHARS = 64 * 1024 * 1024;
 
-export interface SaveFileV3 {
+export interface SaveFileV4 {
   format: typeof SAVE_FORMAT;
-  version: 3;
+  version: 4;
   savedAt: string;
   width: number;
   height: number;
@@ -40,16 +40,21 @@ export interface SaveFileV3 {
     massExternal: number;
     energySupply: number;
     electricHeat: number;
+    /** ab v4 */
+    energyDrive: number;
+    frictionHeat: number;
   };
   /** Elektrische Bauteile (ab v3). Ihre Zellen sind im Raster als "housing" enthalten. */
   components: ComponentInstance[];
   nextComponentId: number;
+  /** Drehende Wellenzellen (ab v4): Zellindex und Winkelgeschwindigkeit in rad/s. */
+  shafts: [number, number][];
   reactions: { ruleFires: Record<string, number>; phaseChanges: number; ignitions: number; extinguished: number; burnouts: number };
 }
 
 export class SaveError extends Error {}
 
-export function serializeWorld(sim: Simulation): SaveFileV3 {
+export function serializeWorld(sim: Simulation): SaveFileV4 {
   sim.flushCommands();
   const g = sim.grid;
   const l = sim.ledger;
@@ -89,9 +94,12 @@ export function serializeWorld(sim: Simulation): SaveFileV3 {
       massExternal: l.massExternal,
       energySupply: l.energySupply,
       electricHeat: l.electricHeat,
+      energyDrive: l.energyDrive,
+      frictionHeat: l.frictionHeat,
     },
-    components: sim.components.map((c) => ({ ...c, params: { ...c.params } })),
+    components: sim.components.map(cloneComponent),
     nextComponentId: sim.nextComponentId,
+    shafts: sim.snapshot().shafts,
     reactions: { ruleFires: Object.fromEntries(r.ruleFires), phaseChanges: r.phaseChanges, ignitions: r.ignitions, extinguished: r.extinguished, burnouts: r.burnouts },
   };
 }
@@ -101,7 +109,7 @@ export function serializeWorldToString(sim: Simulation): string {
 }
 
 /**
- * Liest und validiert einen Spielstand (v1–v3). v2 hat keine Bauteile. Wirft SaveError bei ungültigen Daten.
+ * Liest und validiert einen Spielstand (v1–v4). v2 hat keine Bauteile, v3 keine Mechanik. Wirft SaveError bei ungültigen Daten.
  * v1 (M1, ohne Wärmefeld) wird migriert: Zellen erhalten Maltemperatur und Malmasse
  * ihres Materials; die Bilanzen beginnen am geladenen Zustand neu.
  */
@@ -180,6 +188,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
   const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true, surfaceCooling: settings.surfaceCooling !== false } });
   sim.grid.restore({ material, temperature, latent, mass, flags, aux, variant });
   if (version >= 3) loadComponents(sim, data);
+  if (version >= 4) loadShafts(sim, data.shafts);
   else if (registry.has('housing')) {
     const h = registry.id('housing');
     for (let i = 0; i < size; i++) if (material[i] === h) throw new SaveError('Bauteilzellen ohne Bauteildaten.');
@@ -225,8 +234,13 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
       l.energySupply = num(ledger.energySupply, 'energySupply');
       l.electricHeat = num(ledger.electricHeat, 'electricHeat');
     }
+    if (version >= 4) {
+      l.energyDrive = num(ledger.energyDrive, 'energyDrive');
+      l.frictionHeat = num(ledger.frictionHeat, 'frictionHeat');
+    }
     l.energyStored = sim.storedEnergy();
-    l.energyNow = totalEnergy(sim.grid, registry) + l.energyStored;
+    l.energyKinetic = sim.kineticEnergy();
+    l.energyNow = totalEnergy(sim.grid, registry) + l.energyStored + l.energyKinetic;
     l.massNow = totalMass(sim.grid);
     // Inkonsistente Bilanzen (z. B. manuell bearbeitete Datei) nicht übernehmen.
     if (l.maxImbalance() !== 0 || l.energyResidualRelative() > 1e-6 || Math.abs(l.massResidual()) > 1e-9 * Math.max(1, l.massNow)) sim.resetBalances();
@@ -282,6 +296,7 @@ function loadComponents(sim: Simulation, data: Record<string, unknown>): void {
       broken: raw.broken === true,
       charge: Math.min(charge, cap),
       overTicks: int(raw.overTicks ?? 0, 'overTicks', 0, 1000),
+      omega: loadOmega(raw.omega, shaftSides(def.model)),
     };
     for (const [cx, cy] of footprint(def, c)) {
       if (!g.inBounds(cx, cy)) throw new SaveError('Bauteil liegt außerhalb der Welt.');
@@ -299,6 +314,34 @@ function loadComponents(sim: Simulation, data: Record<string, unknown>): void {
   sim.components = comps;
   sim.nextComponentId = Math.max(maxId + 1, int(data.nextComponentId ?? 1, 'nextComponentId', 1, 2147483647));
   sim.electric.dirty = true;
+}
+
+/** Größte zulässige Winkelgeschwindigkeit in einer Datei (rad/s). */
+const MAX_SAVED_OMEGA = 1e7;
+
+function speed(v: unknown): number {
+  const w = num(v, 'Drehzahl');
+  if (Math.abs(w) > MAX_SAVED_OMEGA) throw new SaveError('Drehzahl außerhalb des Bereichs.');
+  return w;
+}
+
+function loadOmega(v: unknown, sides: 0 | 1 | 2): [number, number] {
+  if (v === undefined) return [0, 0];
+  if (!Array.isArray(v) || v.length !== 2) throw new SaveError('Ungültige Drehzahl eines Bauteils.');
+  const w: [number, number] = [speed(v[0]), speed(v[1])];
+  if ((sides === 0 && (w[0] !== 0 || w[1] !== 0)) || (sides === 1 && w[0] !== w[1])) throw new SaveError('Ungültige Drehzahl eines Bauteils.');
+  return w;
+}
+
+function loadShafts(sim: Simulation, v: unknown): void {
+  if (!Array.isArray(v)) throw new SaveError('Wellendaten fehlen.');
+  const g = sim.grid;
+  for (const e of v) {
+    if (!Array.isArray(e) || e.length !== 2) throw new SaveError('Ungültige Wellendaten.');
+    const i = int(e[0], 'Wellenzelle', 0, g.size - 1);
+    if (sim.registry.shaft[g.material[i]!] !== 1) throw new SaveError('Drehzahl ohne Wellenzelle.');
+    sim.shaftOmega[i] = speed(e[1]);
+  }
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

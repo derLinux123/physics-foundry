@@ -12,30 +12,35 @@ function isWire(g: WorldGrid, reg: MaterialRegistry, i: number): boolean {
   return g.comp[i] === 0 && reg.conductor[g.material[i]!] === 1;
 }
 
-/** Anzahl leitender 4er-Nachbarn einer freien Leiterzelle. */
-export function wireDegree(g: WorldGrid, reg: MaterialRegistry, i: number): number {
+function isFree(g: WorldGrid, mask: Uint8Array, i: number): boolean {
+  return g.comp[i] === 0 && mask[g.material[i]!] === 1;
+}
+
+/** Anzahl gleichartiger 4er-Nachbarn einer freien Zelle (mask: reg.conductor oder reg.shaft). */
+export function wireDegree(g: WorldGrid, mask: Uint8Array, i: number): number {
   const W = g.width;
   const x = i % W;
   const y = (i - x) / W;
   let d = 0;
-  if (x > 0 && isWire(g, reg, i - 1)) d++;
-  if (x < W - 1 && isWire(g, reg, i + 1)) d++;
-  if (y > 0 && isWire(g, reg, i - W)) d++;
-  if (y < g.height - 1 && isWire(g, reg, i + W)) d++;
+  if (x > 0 && isFree(g, mask, i - 1)) d++;
+  if (x < W - 1 && isFree(g, mask, i + 1)) d++;
+  if (y > 0 && isFree(g, mask, i - W)) d++;
+  if (y < g.height - 1 && isFree(g, mask, i + W)) d++;
   return d;
 }
 
 /**
- * Leitungssegment unter (x, y): die zusammenhängende Kette freier Leiterzellen, die
+ * Leitungs- oder Wellensegment unter (x, y): die zusammenhängende Kette freier gleichartiger Zellen, die
  * höchstens zwei leitende Nachbarn haben. Abzweigungen (≥ 3 Nachbarn) begrenzen das
  * Segment und bleiben erhalten; liegt (x, y) selbst auf einer Abzweigung, ist nur sie
- * das Segment. Leere Liste, wenn dort keine freie Leiterzelle liegt.
+ * das Segment. Leere Liste, wenn dort keine freie Leiter- oder Wellenzelle liegt.
  */
 export function wireSegment(g: WorldGrid, reg: MaterialRegistry, x: number, y: number): number[] {
   if (!g.inBounds(x, y)) return [];
   const s = g.index(x, y);
-  if (!isWire(g, reg, s)) return [];
-  if (wireDegree(g, reg, s) >= 3) return [s];
+  const mask = reg.shaft[g.material[s]!] === 1 ? reg.shaft : reg.conductor;
+  if (!isFree(g, mask, s)) return [];
+  if (wireDegree(g, mask, s) >= 3) return [s];
   const W = g.width;
   const seen = new Set<number>([s]);
   const stack = [s];
@@ -49,7 +54,7 @@ export function wireSegment(g: WorldGrid, reg: MaterialRegistry, x: number, y: n
     if (cy > 0) nb.push(i - W);
     if (cy < g.height - 1) nb.push(i + W);
     for (const j of nb) {
-      if (seen.has(j) || !isWire(g, reg, j) || wireDegree(g, reg, j) >= 3) continue;
+      if (seen.has(j) || !isFree(g, mask, j) || wireDegree(g, mask, j) >= 3) continue;
       seen.add(j);
       stack.push(j);
     }
@@ -102,6 +107,7 @@ export function computeWireFlows(g: WorldGrid, reg: MaterialRegistry, net: Elect
       continue;
     }
     ps.forEach((p, k) => {
+      if (p.kind !== 'el') return;
       const [ox, oy] = p.outward[0]!;
       if (ox < 0 || oy < 0 || ox >= W || oy >= H) return;
       const o = oy * W + ox;

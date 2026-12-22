@@ -1,5 +1,6 @@
 import { Simulation, getDefaultRegistry } from '../engine/core/simulation';
-import { footprint, ports, type ComponentInstance, type ComponentStatus, type Rotation } from '../engine/electric/types';
+import { footprint, kineticEnergy, ports, shaftSides, type ComponentInstance, type ComponentStatus, type ElectricModel, type PortKind, type Rotation } from '../engine/electric/types';
+import { RPM } from '../engine/electric/network';
 import { orthoRoute } from '../engine/grid/shapes';
 import { wireSegment } from '../engine/electric/wires';
 import { symbolSvg } from '../render/symbols';
@@ -40,6 +41,8 @@ interface Snap {
   port: boolean;
   /** Achse des Ports (true = waagrecht), null ohne Port. */
   horizontal: boolean | null;
+  /** Art des eingefangenen Anschlusses bzw. der Zelle; null = freie Fläche. */
+  kind: PortKind | null;
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -48,12 +51,14 @@ const CATEGORY_LABELS: Record<string, string> = {
   gas: 'Gase',
   solid: 'Feststoffe',
   electric: 'Elektrik',
+  mechanic: 'Mechanik',
 };
 
 const VIEW_LABELS: Record<ViewMode, string> = {
   material: 'Ansicht: Material',
   temperature: 'Ansicht: Temperatur',
   electric: 'Ansicht: Elektrik (Potential gegen Masse)',
+  mechanic: 'Ansicht: Mechanik (Drehzahlen)',
 };
 
 const STATUS_LABELS: Record<ComponentStatus, string> = {
@@ -61,11 +66,13 @@ const STATUS_LABELS: Record<ComponentStatus, string> = {
   open: 'offen',
   blown: 'ausgelöst',
   broken: 'durch Übertemperatur zerstört',
-  invalid: 'Warnung: Kurzschluss idealer Quellen oder widersprüchliche Quellen – keine Werte',
+  invalid: 'Warnung: Kurzschluss idealer Quellen oder widersprüchliche Quellen – keine Werte, Drehzahl eingefroren',
   'current-limit': 'Strombegrenzung aktiv',
   empty: 'leer',
   'no-reference': 'kein gemeinsamer Stromkreis – kein Messwert',
 };
+
+const OPEN_LABELS: Partial<Record<ElectricModel, string>> = { drive: 'aus (läuft frei mit)', brake: 'gelöst', clutch: 'getrennt' };
 
 const PHASE_LABELS: Record<string, string> = {
   solid: 'fest (ortsfest)',
@@ -87,7 +94,7 @@ interface Settings {
   rot: Rotation;
   /** Voreinstellung für neue Welten: Wärmeaustausch über die Weltgrenzen. */
   ambientExchange: boolean;
-  /** Draht-Werkzeug im Modus „Segment entfernen“. */
+  /** Verbinden-Werkzeug im Modus „Segment entfernen“. */
   wireErase: boolean;
   /** Voreinstellung für neue Welten: Oberflächen geben Wärme an die Umgebung ab. */
   surfaceCooling: boolean;
@@ -121,7 +128,7 @@ export class App {
   private inspected: CellPoint | null = null;
   /** Geöffnetes Bauteil im Inspektor (folgt dem Bauteil beim Verschieben). */
   private inspectedComp: number | null = null;
-  private wireDrag: { raw: CellPoint; start: Snap; end: Snap; horizontal: boolean | null; moved: boolean } | null = null;
+  private wireDrag: { raw: CellPoint; start: Snap; end: Snap; horizontal: boolean | null; moved: boolean; kind: PortKind } | null = null;
   private moveDrag: { id: number; start: CellPoint; grabX: number; grabY: number; moved: boolean; x: number; y: number } | null = null;
   /** Aufgebautes Inspektor-Gerüst (Bauteil-ID), damit Eingabefelder beim Aktualisieren erhalten bleiben. */
   private inspectorKey = '';
@@ -291,8 +298,9 @@ export class App {
       case 'wire':
         if (this.settings.wireErase) this.preview = this.segmentPreview(c);
         else {
-          const sn = this.snapCell(c);
-          this.wireDrag = { raw: c, start: sn, end: sn, horizontal: null, moved: false };
+          // Startpunkt bestimmt Leitung oder Welle; auf freier Fläche entscheidet das gewählte Material.
+          const sn = this.snapCell(c, null);
+          this.wireDrag = { raw: c, start: sn, end: sn, horizontal: null, moved: false, kind: sn.kind ?? this.preferredKind() };
           this.preview = this.wirePreview();
         }
         break;
@@ -342,7 +350,7 @@ export class App {
           const dx = c.x - wd.raw.x;
           const dy = c.y - wd.raw.y;
           if (wd.horizontal === null && Math.max(Math.abs(dx), Math.abs(dy)) >= 1) wd.horizontal = Math.abs(dx) >= Math.abs(dy);
-          wd.end = this.snapCell(c);
+          wd.end = this.snapCell(c, wd.kind);
           this.preview = this.wirePreview();
         }
         break;
@@ -444,24 +452,29 @@ export class App {
     const plan = this.wirePlan();
     if (!plan) return;
     if (plan.blocked) {
-      this.toast('Leitung kreuzt ein Bauteil – bitte darum herum führen.', true);
+      this.toast(plan.kind === 'mech' ? 'Welle kreuzt ein Bauteil oder eine Leitung – bitte darum herum führen.' : 'Leitung kreuzt ein Bauteil oder eine Welle – bitte darum herum führen.', true);
       return;
     }
     const { a, b, h } = plan;
     const corner = h ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
-    const material = this.wireMaterial();
+    const material = this.wireMaterial(plan.kind);
     this.sim.enqueue({ kind: 'checkpoint' });
     this.sim.enqueue({ kind: 'stroke', material, diameter: 1, x0: a.x, y0: a.y, x1: corner.x, y1: corner.y });
     this.sim.enqueue({ kind: 'stroke', material, diameter: 1, x0: corner.x, y0: corner.y, x1: b.x, y1: b.y });
   }
 
-  /** Leitermaterial des Draht-Werkzeugs: gewähltes Material, falls leitend, sonst Kabel. */
-  private wireMaterial(): string {
+  private preferredKind(): PortKind {
+    return this.registry.shaft[this.registry.id(this.settings.material)] === 1 ? 'mech' : 'el';
+  }
+
+  /** Material des Verbinden-Werkzeugs: Welle bzw. gewählter Leiter, sonst Kabel. */
+  private wireMaterial(kind: PortKind): string {
+    if (kind === 'mech') return 'shaft';
     const id = this.registry.id(this.settings.material);
     return this.registry.conductor[id] === 1 ? this.settings.material : 'cable';
   }
 
-  private wirePlan(): { a: Snap; b: Snap; h: boolean; cells: [number, number][]; blocked: boolean } | null {
+  private wirePlan(): { kind: PortKind; a: Snap; b: Snap; h: boolean; cells: [number, number][]; blocked: boolean } | null {
     const wd = this.wireDrag;
     if (!wd) return null;
     const a = wd.start;
@@ -472,7 +485,8 @@ export class App {
     else if (b.horizontal !== null) h = !b.horizontal;
     if (a.x === b.x || a.y === b.y) h = a.y === b.y;
     const g = this.sim.grid;
-    const isBlocked = (cells: [number, number][]): boolean => cells.some(([x, y]) => !g.inBounds(x, y) || g.comp[g.index(x, y)] !== 0);
+    const other = wd.kind === 'el' ? this.registry.shaft : this.registry.conductor;
+    const isBlocked = (cells: [number, number][]): boolean => cells.some(([x, y]) => !g.inBounds(x, y) || g.comp[g.index(x, y)] !== 0 || other[g.material[g.index(x, y)]!] === 1);
     let cells = orthoRoute(a.x, a.y, b.x, b.y, h);
     let blocked = isBlocked(cells);
     if (blocked) {
@@ -484,28 +498,29 @@ export class App {
         blocked = false;
       }
     }
-    return { a, b, h, cells, blocked };
+    return { kind: wd.kind, a, b, h, cells, blocked };
   }
 
   private wirePreview(): Preview {
     const plan = this.wirePlan();
     if (!plan) return { kind: 'none' };
     const onPath = new Set(plan.cells.map(([x, y]) => `${x},${y}`));
-    const m = this.registry.get(this.registry.id(this.wireMaterial()));
+    const m = this.registry.get(this.registry.id(this.wireMaterial(plan.kind)));
     return {
       kind: 'wire',
       cells: plan.cells,
       blocked: plan.blocked,
-      ends: [this.endConnected(plan.a, onPath), this.endConnected(plan.b, onPath)],
+      ends: [this.endConnected(plan.a, onPath, plan.kind), this.endConnected(plan.b, onPath, plan.kind)],
       color: m.color,
     };
   }
 
   /** Ende verbunden: Portzelle, bestehende Leitung oder leitender Nachbar außerhalb der Route. */
-  private endConnected(e: Snap, onPath: Set<string>): boolean {
+  private endConnected(e: Snap, onPath: Set<string>, kind: PortKind): boolean {
     if (e.port) return true;
+    const mask = kind === 'el' ? this.registry.conductor : this.registry.shaft;
     const g = this.sim.grid;
-    const free = (x: number, y: number): boolean => g.inBounds(x, y) && g.comp[g.index(x, y)] === 0 && this.registry.conductor[g.material[g.index(x, y)]!] === 1;
+    const free = (x: number, y: number): boolean => g.inBounds(x, y) && g.comp[g.index(x, y)] === 0 && mask[g.material[g.index(x, y)]!] === 1;
     if (free(e.x, e.y)) return true;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       if (!onPath.has(`${e.x + dx},${e.y + dy}`) && free(e.x + dx, e.y + dy)) return true;
@@ -513,21 +528,29 @@ export class App {
     return false;
   }
 
-  /** Fängt Bauteilanschlüsse (Außenzellen der Ports) und – knapp – vorhandene Leitungen. */
-  private snapCell(c: CellPoint): Snap {
+  /** Fängt Bauteilanschlüsse (Außenzellen der Ports) und – knapp – vorhandene Leitungen/Wellen der Art kind (null = beide). */
+  private snapCell(c: CellPoint, kind: PortKind | null): Snap {
     const g = this.sim.grid;
+    if (kind === null && g.inBounds(c.x, c.y) && g.comp[g.index(c.x, c.y)] === 0) {
+      // Vorhandene Leitung oder Welle direkt unter dem Finger legt die Art fest.
+      const m = g.material[g.index(c.x, c.y)]!;
+      if (this.registry.conductor[m] === 1) kind = 'el';
+      else if (this.registry.shaft[m] === 1) kind = 'mech';
+    }
     const z = this.camera.zoom;
     const r = Math.max(1, Math.ceil(SNAP_PX / z));
     let best: Snap | null = null;
     let bestD = Infinity;
     for (const comp of this.sim.components) {
       for (const p of ports(this.sim.catalog.def(comp.key), comp)) {
+        if (kind !== null && p.kind !== kind) continue;
+        const foreign = p.kind === 'el' ? this.registry.shaft : this.registry.conductor;
         for (const [ox, oy] of p.outward) {
-          if (!g.inBounds(ox, oy) || g.comp[g.index(ox, oy)] !== 0) continue;
+          if (!g.inBounds(ox, oy) || g.comp[g.index(ox, oy)] !== 0 || foreign[g.material[g.index(ox, oy)]!] === 1) continue;
           const d = Math.max(Math.abs(ox - c.x), Math.abs(oy - c.y));
           if (d <= r && d < bestD) {
             bestD = d;
-            best = { x: ox, y: oy, port: true, horizontal: ox !== p.cell[0] };
+            best = { x: ox, y: oy, port: true, horizontal: ox !== p.cell[0], kind: p.kind };
           }
         }
       }
@@ -539,11 +562,13 @@ export class App {
         for (let x = c.x - d; x <= c.x + d; x++) {
           if (Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) !== d || !g.inBounds(x, y)) continue;
           const i = g.index(x, y);
-          if (g.comp[i] === 0 && this.registry.conductor[g.material[i]!] === 1) return { x, y, port: false, horizontal: null };
+          if (g.comp[i] !== 0) continue;
+          if (kind !== 'mech' && this.registry.conductor[g.material[i]!] === 1) return { x, y, port: false, horizontal: null, kind: 'el' };
+          if (kind !== 'el' && this.registry.shaft[g.material[i]!] === 1) return { x, y, port: false, horizontal: null, kind: 'mech' };
         }
       }
     }
-    return { x: c.x, y: c.y, port: false, horizontal: null };
+    return { x: c.x, y: c.y, port: false, horizontal: null, kind: null };
   }
 
   private segmentPreview(c: CellPoint): Preview {
@@ -675,9 +700,10 @@ export class App {
       for (const m of list) {
         html += `<button class="swatch" data-material="${m.key}" title="${esc(m.name)}: ${esc(m.description)}"><i style="background:rgb(${m.color.join(',')})"></i><span>${esc(m.name)}</span></button>`;
       }
-      if (cat === 'electric') {
+      if (cat === 'electric' || cat === 'mechanic') {
         for (const d of this.sim.catalog.list) {
-          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym${d.length === 1 ? ' short' : ''}" style="${symBg(d.color)}">${symbolSvg(d.model, d.length, { closed: true })}</i><span>${esc(d.name)}</span></button>`;
+          if (d.category !== cat) continue;
+          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym${d.length === 1 ? ' short' : ''}" style="${symBg(d.color)}">${symbolSvg(d.model, d.length, { closed: true, letter: d.symbol })}</i><span>${esc(d.name)}</span></button>`;
         }
       }
       html += '</div></div>';
@@ -694,8 +720,11 @@ export class App {
       if (!btn?.dataset.material) return;
       this.selectMaterial(btn.dataset.material);
       const t = this.settings.tool;
-      const conductor = this.registry.conductor[this.registry.id(btn.dataset.material)] === 1;
-      if (t === 'wire' && conductor) {
+      const mid = this.registry.id(btn.dataset.material);
+      const connects = this.registry.conductor[mid] === 1 || this.registry.shaft[mid] === 1;
+      if ((t === 'wire' && connects) || btn.dataset.material === 'cable' || btn.dataset.material === 'shaft') {
+        // Kabel und Welle werden mit dem Verbinden-Werkzeug gezogen.
+        if (t !== 'wire') this.selectTool('wire');
         this.settings.wireErase = false;
         this.applySettingsToUi();
       } else if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool' || t === 'place' || t === 'wire') this.selectTool(this.lastPaintTool);
@@ -866,7 +895,7 @@ export class App {
   }
 
   private cycleView(): void {
-    const order: ViewMode[] = ['material', 'temperature', 'electric'];
+    const order: ViewMode[] = ['material', 'temperature', 'electric', 'mechanic'];
     this.settings.viewMode = order[(order.indexOf(this.settings.viewMode) + 1) % order.length]!;
     this.applySettingsToUi();
     this.toast(VIEW_LABELS[this.settings.viewMode]);
@@ -926,7 +955,7 @@ export class App {
           const preset = WORLD_PRESETS[Number($<HTMLSelectElement>(this.root, '#new-size').value)] ?? WORLD_PRESETS[1];
           const seedText = $<HTMLInputElement>(this.root, '#new-seed').value.trim();
           const seed = seedText === '' ? randomSeed() : Number.parseInt(seedText, 10) >>> 0;
-          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange } }));
+          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling } }));
           this.toast(`Leere Welt ${preset.width} × ${preset.height}, Seed ${seed}`);
           this.closeSheets();
           return;
@@ -1067,7 +1096,7 @@ export class App {
       const d = this.sim.catalog.def(s.component);
       $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${d.color.join(',')})"></i>${esc(d.name)}`;
     } else if (s.tool === 'wire') {
-      const w = this.registry.get(this.registry.id(this.wireMaterial()));
+      const w = this.registry.get(this.registry.id(this.wireMaterial(this.preferredKind())));
       $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${w.color.join(',')})"></i>${esc(s.wireErase ? 'Segment entfernen' : w.name)}`;
     } else {
       $(this.root, '#current-material').innerHTML = `<i style="background:rgb(${m.color.join(',')})"></i>${esc(s.tool === 'eraser' ? 'Luft' : m.name)}`;
@@ -1075,17 +1104,19 @@ export class App {
     $(this.root, '#btn-speed').textContent = `${formatSpeed(SPEEDS[s.speedIndex] ?? 1)}×`;
     this.root.classList.toggle('palette-closed', !s.paletteOpen);
     $(this.root, '#btn-palette').setAttribute('aria-pressed', String(s.paletteOpen));
-    $(this.root, '.hint').textContent = s.tool === 'wire' && s.wireErase ? 'Tippen auf eine Leitung entfernt das Segment bis zur nächsten Abzweigung' : info.hint;
+    $(this.root, '.hint').textContent = s.tool === 'wire' && s.wireErase ? 'Tippen auf eine Leitung oder Welle entfernt das Segment bis zur nächsten Abzweigung' : info.hint;
     this.renderer.viewMode = s.viewMode;
     const view = $(this.root, '#btn-view');
     const temp = s.viewMode === 'temperature';
     const elec = s.viewMode === 'electric';
-    view.setAttribute('aria-pressed', String(temp || elec));
+    const mech = s.viewMode === 'mechanic';
+    view.setAttribute('aria-pressed', String(temp || elec || mech));
     view.dataset.view = s.viewMode;
-    view.classList.toggle('active', temp || elec);
-    view.innerHTML = icon(elec ? 'bolt' : 'thermo');
+    view.classList.toggle('active', temp || elec || mech);
+    view.innerHTML = icon(mech ? 'gear' : elec ? 'bolt' : 'thermo');
     $(this.root, '.legend').hidden = !temp;
     $(this.root, '.legend-electric').hidden = !elec;
+    $(this.root, '.legend-mechanic').hidden = !mech;
     this.dirty = true;
     saveSettings(s);
   }
@@ -1150,6 +1181,7 @@ export class App {
         <dt>Zelle</dt><dd>x ${c.x}, y ${c.y}</dd>
         <dt>Phase</dt><dd>${esc(PHASE_LABELS[m.phase] ?? m.phase)}</dd>
         <dt>Temperatur</dt><dd>${formatNumber(round1(kelvinToCelsius(g.temperature[i]!)))} °C</dd>
+        ${this.registry.shaft[m.id] === 1 ? `<dt>Drehzahl</dt><dd>${formatNumber(round1(this.sim.shaftOmega[i]! / RPM))} U/min</dd>` : ''}
         ${phaseLine(this.registry, m.id, g.latent[i]!)}
         <dt>Masse</dt><dd>${formatNumber(round3(g.mass[i]! * 1000))} g</dd>
         <dt>Dichte</dt><dd>${formatNumber(m.density)} kg/m³ <span class="tag">Modellwert</span></dd>
@@ -1169,11 +1201,11 @@ export class App {
         .map((p) => `<label class="param"><span>${esc(p.label)}</span><input type="number" inputmode="decimal" step="any" min="${p.min}" max="${p.max}" data-param="${p.key}"><em>${esc(p.unit)}</em></label>`)
         .join('');
       body.innerHTML = `
-        <div class="insp-title" data-comp="${comp.id}"><i class="sym${def.length === 1 ? ' short' : ''}" style="${symBg(def.color)}">${symbolSvg(def.model, def.length, { closed: true })}</i><strong>${esc(def.name)}</strong></div>
+        <div class="insp-title" data-comp="${comp.id}"><i class="sym${def.length === 1 ? ' short' : ''}" style="${symBg(def.color)}">${symbolSvg(def.model, def.length, { closed: true, letter: def.symbol })}</i><strong>${esc(def.name)}</strong></div>
         <dl class="insp-values"></dl>
         ${params ? `<div class="params">${params}</div>` : ''}
         <div class="row insp-actions">
-          ${def.model === 'switch' ? '<button data-act="toggle" class="primary"></button>' : ''}
+          ${def.toggle ? '<button data-act="toggle" class="primary"></button>' : ''}
           ${def.model === 'fuse' ? '<button data-act="reset">Zurücksetzen</button>' : ''}
           ${def.length === 3 ? `<button data-act="rotate" title="Drehen (R), Anschlüsse werden nachgezogen">${icon('rotate')}Drehen</button>` : ''}
           <button data-act="remove" class="danger">Entfernen</button>
@@ -1184,7 +1216,7 @@ export class App {
       if (document.activeElement !== inp) inp.value = String(comp.params[inp.dataset.param!] ?? '');
     }
     const toggle = body.querySelector<HTMLButtonElement>('[data-act="toggle"]');
-    if (toggle) toggle.textContent = comp.closed ? 'Ausschalten' : 'Einschalten';
+    if (toggle) toggle.textContent = def.toggle![comp.closed ? 1 : 0];
     const reset = body.querySelector<HTMLButtonElement>('[data-act="reset"]');
     if (reset) reset.disabled = !comp.blown;
     const r = this.sim.electric.results.get(comp.id);
@@ -1193,11 +1225,11 @@ export class App {
     for (const [x, y] of footprint(def, comp)) tmax = Math.max(tmax, g.temperature[g.index(x, y)]!);
     const rows: string[] = [];
     const status = comp.broken ? 'broken' : (r?.status ?? 'ok');
-    rows.push(`<dt>Status</dt><dd class="${status === 'invalid' || status === 'broken' ? 'warn' : ''}">${esc(STATUS_LABELS[status])}</dd>`);
+    rows.push(`<dt>Status</dt><dd class="${status === 'invalid' || status === 'broken' ? 'warn' : ''}">${esc(status === 'open' ? (OPEN_LABELS[def.model] ?? STATUS_LABELS.open) : STATUS_LABELS[status])}</dd>`);
     const conn = r?.connected ?? [];
-    if (def.length === 3) rows.push(`<dt>Anschlüsse</dt><dd>links ${conn[0] ? 'verbunden' : 'offen'} · rechts ${conn[1] ? 'verbunden' : 'offen'}</dd>`);
+    if (def.length === 3) rows.push(`<dt>Anschlüsse</dt><dd>links ${conn[0] ? 'verbunden' : 'offen'} · rechts ${conn[1] ? 'verbunden' : 'offen'}${conn.length > 2 ? ` · Welle ${conn[2] || conn[3] ? 'verbunden' : 'offen'}` : ''}</dd>`);
     else rows.push(`<dt>Anschluss</dt><dd>${conn[0] ? 'verbunden' : 'offen'}</dd>`);
-    if (r && status !== 'invalid' && def.model !== 'ground') {
+    if (r && status !== 'invalid' && def.model !== 'ground' && (def.category === 'electric' || def.model === 'machine')) {
       if (def.model === 'voltmeter') rows.push(`<dt>Messwert</dt><dd><strong>${r.reading === null ? '—' : `${si(r.reading)} V`}</strong></dd>`);
       else if (def.model === 'ammeter') rows.push(`<dt>Messwert</dt><dd><strong>${si(r.i)} A</strong> (links → rechts)</dd>`);
       if (def.model !== 'voltmeter') {
@@ -1210,6 +1242,8 @@ export class App {
       if (def.model === 'lamp') rows.push(`<dt>Helligkeit</dt><dd>${Math.round(Math.max(0, r.p / comp.params.ratedPower!) * 100)} % von Pₙ</dd>`);
       if (def.model === 'lamp' || def.model === 'heater') rows.push(`<dt>Widerstand</dt><dd>${si((comp.params.ratedVoltage! ** 2) / comp.params.ratedPower!)} Ω</dd>`);
     }
+    const sides = shaftSides(def.model);
+    if (sides !== 0) rows.push(...this.mechanicRows(comp, sides));
     if (def.model === 'battery') {
       const cap = comp.params.capacityWh! * 3600;
       rows.push(`<dt>Ladung</dt><dd>${(comp.charge / 3600).toLocaleString('de-DE', { maximumFractionDigits: 4 })} Wh (${Math.round((comp.charge / cap) * 100)} %)</dd>`);
@@ -1217,6 +1251,23 @@ export class App {
     if (def.model === 'fuse') rows.push(`<dt>Zustand</dt><dd>${comp.blown ? 'ausgelöst (offen)' : 'intakt'}</dd>`);
     rows.push(`<dt>Gehäuse</dt><dd>max. ${formatNumber(round1(kelvinToCelsius(tmax)))} °C (zerstört ab ${formatNumber(round1(kelvinToCelsius(def.maxTemperatureK)))} °C)</dd>`);
     $(body, '.insp-values').innerHTML = rows.join('');
+  }
+
+  private mechanicRows(comp: ComponentInstance, sides: 1 | 2): string[] {
+    const def = this.sim.catalog.def(comp.key);
+    const r = this.sim.electric.results.get(comp.id);
+    const n = (w: number): string => `${formatNumber(round1(w / RPM))} U/min`;
+    const rows = [`<dt>Drehzahl</dt><dd><strong>${sides === 2 ? `A ${n(comp.omega[0])} · B ${n(comp.omega[1])}` : n(comp.omega[0])}</strong></dd>`];
+    if (r && r.status !== 'invalid') {
+      if (def.model !== 'flywheel') rows.push(`<dt>Drehmoment</dt><dd>${si(r.torque)} N·m${sides === 2 ? ' (Seite A → B)' : ''}</dd>`);
+      if (def.model !== 'flywheel') {
+        const gives = sides === 2 || r.mech >= 0;
+        rows.push(`<dt>${sides === 2 ? 'Übertragen' : gives ? 'An Welle' : 'Von Welle'}</dt><dd>${si(sides === 2 ? r.mech : Math.abs(r.mech))} W</dd>`);
+      }
+      if (def.model !== 'machine' && def.model !== 'flywheel' && def.model !== 'drive') rows.push(`<dt>Wärme</dt><dd>${si(Math.abs(r.heat))} W</dd>`);
+    }
+    if (def.model === 'flywheel') rows.push(`<dt>Gespeichert</dt><dd>${si(kineticEnergy(def, comp))} J</dd>`);
+    return rows;
   }
 
   private bindInspector(): void {
@@ -1285,9 +1336,10 @@ export class App {
         <tr><td>Weltgrenzen (${this.sim.settings.ambientExchange ? 'offen, 20 °C' : 'adiabat'})</td><td>${kJ(l.energyBoundary, true)}</td></tr>
         <tr><td>Oberflächen (${this.sim.settings.surfaceCooling ? 'kühlen an 20 °C' : 'aus'})</td><td>${kJ(l.energySurface, true)}</td></tr>
         <tr><td>Netzteile (extern)</td><td>${kJ(l.energySupply, true)}</td></tr>
+        <tr><td>Antriebe (extern)</td><td>${kJ(l.energyDrive, true)}</td></tr>
         <tr><td>Abweichung</td><td class="${eOk ? 'ok' : 'bad'}">${eRes.toExponential(2)} J (${eRel.toExponential(1)})</td></tr>
       </tbody></table>
-      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Oberflächen + Netzteile.</p>
+      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}, die Drehung ${kJ(l.energyKinetic)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Oberflächen + Netzteile + Antriebe.</p>
       <h4>Elektrik</h4>
       <table class="kv"><tbody>
         <tr><td>Netzteile geben ab</td><td>${si(this.sim.electric.totals.supplyW)} W</td></tr>
@@ -1295,6 +1347,14 @@ export class App {
         <tr><td>Verlustwärme in Bauteilen</td><td>${si(this.sim.electric.totals.lossW)} W</td></tr>
         <tr><td>Elektrische Wärme gesamt</td><td>${kJ(l.electricHeat)}</td></tr>
         <tr><td>Bauteile · Netzknoten</td><td>${this.sim.components.length} · ${this.sim.electric.nodeCount}</td></tr>
+      </tbody></table>
+      <h4>Mechanik</h4>
+      <table class="kv"><tbody>
+        <tr><td>Antriebe geben ab</td><td>${si(this.sim.electric.totals.driveW)} W</td></tr>
+        <tr><td>Reibung, Schlupf und Lasten</td><td>${si(this.sim.electric.totals.frictionW)} W</td></tr>
+        <tr><td>Rotationsenergie</td><td>${si(l.energyKinetic)} J</td></tr>
+        <tr><td>Mechanische Wärme gesamt</td><td>${kJ(l.frictionHeat)}</td></tr>
+        <tr><td>Wellen</td><td>${this.sim.electric.shafts.length}</td></tr>
       </tbody></table>
       <h4>Masse</h4>
       <table class="kv"><tbody>
@@ -1307,7 +1367,7 @@ export class App {
       <table><thead><tr><th>Material</th><th>Bestand</th><th>Werkzeuge</th><th>Umwandlung</th><th>Abw.</th></tr></thead><tbody>${rows}</tbody></table>
       <p class="meta">Phasenwechsel: ${t.phaseChanges} · Entzündungen: ${t.ignitions} · Erloschen: ${t.extinguished} · Ausgebrannt: ${t.burnouts}</p>
       ${fires ? `<h4>Kontaktregeln</h4><ul class="fires">${fires}</ul>` : ''}
-      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), Oberflächenkühlung linear vereinfacht, keine Konvektion als Wärmetransport im Raster, kein Druck; Leitungen ohne Widerstand. Siehe Dokumentation.</p>`;
+      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), Oberflächenkühlung linear vereinfacht, keine Konvektion als Wärmetransport im Raster, kein Druck; Leitungen ohne Widerstand, Wellen starr und bruchfest. Siehe Dokumentation.</p>`;
   }
 
   private toast(msg: string, error = false): void {
@@ -1338,6 +1398,7 @@ export class App {
       materialAt: (x: number, y: number) => this.registry.get(this.sim.grid.material[this.sim.grid.index(x, y)]!).key,
       energyResidualRelative: () => this.sim.ledger.energyResidualRelative(),
       energyExternal: () => this.sim.ledger.energyExternal,
+      surfaceCooling: () => this.sim.settings.surfaceCooling,
       viewMode: () => this.renderer.viewMode,
       view: (x: number, y: number, zoom: number) => this.camera.centerOn(x + 0.5, y + 0.5, zoom),
       wireFlow: (x: number, y: number) => {
@@ -1346,10 +1407,10 @@ export class App {
         return { right: f.right[i], down: f.down[i] };
       },
       inspectedComponent: () => this.inspectedComp,
-      components: () => this.sim.components.map((c) => ({ id: c.id, key: c.key, x: c.x, y: c.y, rot: c.rot, closed: c.closed })),
+      components: () => this.sim.components.map((c) => ({ id: c.id, key: c.key, x: c.x, y: c.y, rot: c.rot, closed: c.closed, rpm: [c.omega[0] / RPM, c.omega[1] / RPM] })),
       componentResult: (id: number) => {
         const r = this.sim.electric.results.get(id);
-        return r ? { u: r.u, i: r.i, p: r.p, status: r.status, reading: r.reading } : null;
+        return r ? { u: r.u, i: r.i, p: r.p, status: r.status, reading: r.reading, torque: r.torque, mech: r.mech, heat: r.heat } : null;
       },
     };
     (window as unknown as { __physicsFoundry: typeof hook }).__physicsFoundry = hook;
@@ -1423,7 +1484,7 @@ function loadSettings(): Settings {
       filled: p.filled === true,
       speedIndex: typeof p.speedIndex === 'number' && p.speedIndex >= 0 && p.speedIndex < SPEEDS.length ? p.speedIndex : DEFAULT_SETTINGS.speedIndex,
       paletteOpen: p.paletteOpen !== false,
-      viewMode: p.viewMode === 'temperature' || p.viewMode === 'electric' ? p.viewMode : 'material',
+      viewMode: p.viewMode === 'temperature' || p.viewMode === 'electric' || p.viewMode === 'mechanic' ? p.viewMode : 'material',
       component: typeof p.component === 'string' && getDefaultCatalogSafe().has(p.component) ? p.component : DEFAULT_SETTINGS.component,
       rot: p.rot === 1 || p.rot === 2 || p.rot === 3 ? p.rot : 0,
       ambientExchange: p.ambientExchange === true,
@@ -1480,9 +1541,10 @@ function layoutHtml(): string {
   <main class="stage">
     <canvas id="world" aria-label="Simulationswelt"></canvas>
     <div id="stats" class="stats" aria-live="off"></div>
-    <button id="btn-view" class="icon-btn" title="Ansicht wechseln: Material / Temperatur / Elektrik (T)" aria-label="Ansicht wechseln" aria-pressed="false">${icon('thermo')}</button>
+    <button id="btn-view" class="icon-btn" title="Ansicht wechseln: Material / Temperatur / Elektrik / Mechanik (T)" aria-label="Ansicht wechseln" aria-pressed="false">${icon('thermo')}</button>
     <div class="legend" hidden aria-label="Temperaturskala">${legendHtml()}</div>
     <div class="legend legend-electric" hidden aria-label="Potentialskala"><div class="legend-bar" style="background:linear-gradient(90deg, ${POTENTIAL_STOPS.map(([, c]) => `rgb(${c.join(',')})`).join(', ')})"></div><div class="legend-labels"><span style="left:0%" data-v="min"></span><span style="left:50%">0</span><span style="left:100%" data-v="max"></span></div><div class="legend-unit" data-v="unit"></div><div class="legend-unit">Punkte: Strom (Tempo ~ log I)</div></div>
+    <div class="legend legend-mechanic" hidden aria-label="Legende Mechanik"><div class="legend-unit">Drehzahl in U/min, + = im Uhrzeigersinn</div><div class="legend-unit">Drehung in Zeitlupe (Tempo ~ log n)</div></div>
     <div class="toast" role="status" aria-live="polite"></div>
   </main>
   <aside class="inspector" hidden aria-label="Inspektor">
@@ -1495,7 +1557,7 @@ function layoutHtml(): string {
       <label class="size-control"><span>Größe</span><input id="brush-size" type="range" min="1" max="32" step="1" aria-label="Pinselgröße"><output id="brush-size-value"></output></label>
       <button id="btn-filled" class="chip" aria-pressed="false" title="Form gefüllt zeichnen">${icon('filled')}<span>Gefüllt</span></button>
       <button id="btn-rotate" class="chip" hidden title="Bauteil drehen (R)">${icon('rotate')}<span>Drehen</span></button>
-      <button id="btn-wire-erase" class="chip" hidden aria-pressed="false" title="Leitungssegment entfernen">${icon('cut')}<span>Entfernen</span></button>
+      <button id="btn-wire-erase" class="chip" hidden aria-pressed="false" title="Leitungs- oder Wellensegment entfernen">${icon('cut')}<span>Entfernen</span></button>
       <span class="hint"></span>
       <button id="btn-palette" class="chip" aria-pressed="true" title="Materialpalette ein-/ausklappen"><span id="current-material"></span>${icon('palette')}</button>
     </div>
@@ -1521,7 +1583,7 @@ function layoutHtml(): string {
       <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
       <p class="meta">Aus: wärmedicht (adiabat). Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht. Beide Optionen gelten für diese Welt und als Voreinstellung für neue Welten.</p>
       <h4>Modellstand</h4>
-      <p class="meta">M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: Mechanik, Motoren/Generatoren, Fluidnetze, Druck, Konvektion als Luftströmung, Wechselstrom, Logik.</p>
+      <p class="meta">M4 Mechanik: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; gekoppelt mit der Elektrik gelöst. M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: frei bewegliche Körper, Turbinen, Fluidnetze, Druck, Konvektion als Luftströmung, Wechselstrom, Logik.</p>
     </div>
   </section>
 

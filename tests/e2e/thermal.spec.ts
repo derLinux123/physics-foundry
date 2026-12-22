@@ -37,6 +37,18 @@ test.describe('M2 – Heizen, Kühlen, Temperaturansicht, Energiebilanz', () => 
     expect(await hook<number>(page, 'imbalance')).toBe(0);
   });
 
+  test('Neu erstellte Welt übernimmt die Einstellung der Oberflächenkühlung', async ({ page }) => {
+    await openFresh(page);
+    for (const on of [true, false]) {
+      await page.getByRole('button', { name: 'Weltmenü' }).click();
+      await page.locator('#surface').setChecked(on);
+      await page.getByRole('button', { name: 'Erstellen' }).click();
+      await page.locator('#confirm-ok').click();
+      await expect(page.locator('#sheet-menu')).toBeHidden();
+      expect(await hook<boolean>(page, 'surfaceCooling')).toBe(on);
+    }
+  });
+
   test('Temperaturansicht mit Legende und Energiebilanz im Bilanzblatt', async ({ page }) => {
     await openFresh(page);
     await expect(page.getByLabel('Temperaturskala')).toBeHidden();
@@ -47,6 +59,9 @@ test.describe('M2 – Heizen, Kühlen, Temperaturansicht, Energiebilanz', () => 
     await page.locator('#btn-view').click();
     expect(await hook<string>(page, 'viewMode')).toBe('electric');
     await expect(page.locator('.legend-electric')).toBeVisible();
+    await page.locator('#btn-view').click();
+    expect(await hook<string>(page, 'viewMode')).toBe('mechanic');
+    await expect(page.locator('.legend-mechanic')).toBeVisible();
     await page.locator('#btn-view').click();
     expect(await hook<string>(page, 'viewMode')).toBe('material');
 

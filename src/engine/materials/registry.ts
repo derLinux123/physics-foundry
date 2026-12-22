@@ -62,6 +62,8 @@ export class MaterialRegistry {
   readonly oxidizer: Uint8Array;
   /** 1 = elektrischer Leiter (Tag "conductor"), bildet Netzknoten. */
   readonly conductor: Uint8Array;
+  /** 1 = Welle (Tag "shaft"), überträgt Drehung. */
+  readonly shaft: Uint8Array;
   readonly ignitionT: Float64Array;
   readonly flameT: Float64Array;
   /** Chemische Energie, die je Tick und kg brennenden Stoffs freigesetzt wird (J/kg). */
@@ -98,6 +100,7 @@ export class MaterialRegistry {
     this.paintMass = new Float64Array(n);
     this.oxidizer = new Uint8Array(n);
     this.conductor = new Uint8Array(n);
+    this.shaft = new Uint8Array(n);
     this.ignitionT = new Float64Array(n).fill(Infinity);
     this.flameT = new Float64Array(n);
     this.burnRate = new Float64Array(n);
@@ -115,6 +118,7 @@ export class MaterialRegistry {
       this.paintMass[m.id] = (m.paintDensity ?? m.density) * MODEL.cellVolumeM3;
       this.oxidizer[m.id] = m.tags.includes('oxidizer') ? 1 : 0;
       this.conductor[m.id] = m.tags.includes('conductor') ? 1 : 0;
+      this.shaft[m.id] = m.tags.includes('shaft') ? 1 : 0;
       const up = m.transitions?.above;
       if (up) {
         this.upT[m.id] = up.temperatureK;
@@ -241,9 +245,10 @@ function validateDefinitions(defs: readonly MaterialDefinition[]): void {
       if (!(d.motion.mobility >= 0 && d.motion.mobility <= 1)) throw new Error(`Material ${d.key}: mobility must be in [0,1]`);
       if (d.phase === 'solid') throw new Error(`Material ${d.key}: solids must not define motion`);
     }
-    if (d.tags.includes('conductor') && (d.phase !== 'solid' || d.combustion || d.transitions)) {
+    if (d.tags.includes('conductor') && d.tags.includes('shaft')) throw new Error(`Material ${d.key}: cannot be conductor and shaft`);
+    if ((d.tags.includes('conductor') || d.tags.includes('shaft')) && (d.phase !== 'solid' || d.combustion || d.transitions)) {
       // Leiter-Topologie ändert sich nur durch Eingriffe (siehe ElectricNetwork).
-      throw new Error(`Material ${d.key}: conductors must be solid without transitions or combustion`);
+      throw new Error(`Material ${d.key}: conductors and shafts must be solid without transitions or combustion`);
     }
     if (d.combustion) {
       const c = d.combustion;

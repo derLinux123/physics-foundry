@@ -6,7 +6,23 @@
  */
 
 /** Physikalisches Modell eines Bauteils. */
-export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground';
+export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | MechanicModel;
+
+/** Mechanische bzw. elektromechanische Modelle (M4). */
+export type MechanicModel =
+  /** Gleichstrommaschine: Motor und Generator sind dasselbe Bauteilmodell. */
+  | 'machine'
+  /** Externer Antrieb mit Solldrehzahl und begrenztem Drehmoment. */
+  | 'drive'
+  | 'flywheel'
+  | 'gear'
+  | 'clutch'
+  /** Zuschaltbare Reibung. */
+  | 'brake'
+  /** Dauernde Reibung. */
+  | 'bearing'
+  /** Arbeitsmaschine: Drehmoment proportional zur Drehzahl. */
+  | 'mload';
 
 export interface ParamSpec {
   key: string;
@@ -24,6 +40,11 @@ export interface ComponentDefinition {
   /** Länge in Zellen: 3 (zwei Ports an den Enden) oder 1 (Masse, ein Port in alle Richtungen). */
   length: 1 | 3;
   params: readonly ParamSpec[];
+  category: 'electric' | 'mechanic';
+  /** Beschriftung des Ein/Aus-Knopfs: [einschalten, ausschalten]; fehlt = nicht schaltbar. */
+  toggle?: readonly [string, string];
+  /** Schaltzustand beim Platzieren (Standard: aus). */
+  initialClosed?: boolean;
   /** Farbe des Gehäuses (Darstellung). */
   color: readonly [number, number, number];
   /** Kurzsymbol für die Darstellung. */
@@ -44,7 +65,7 @@ export interface ComponentInstance {
   y: number;
   rot: Rotation;
   params: Record<string, number>;
-  /** Schalter geschlossen. */
+  /** Schalter geschlossen, Kupplung eingerückt, Bremse angezogen bzw. Antrieb an. */
   closed: boolean;
   /** Sicherung ausgelöst. */
   blown: boolean;
@@ -54,6 +75,8 @@ export interface ComponentInstance {
   charge: number;
   /** Sicherung: aufeinanderfolgende Ticks über Nennstrom. */
   overTicks: number;
+  /** Winkelgeschwindigkeit an Wellenseite A und B in rad/s (gleich bei durchgehender Welle, sonst 0). */
+  omega: [number, number];
 }
 
 export type ComponentStatus =
@@ -78,12 +101,37 @@ export interface ComponentResult {
   status: ComponentStatus;
   /** Messwert (Voltmeter V, Amperemeter A); null = nicht bestimmbar. */
   reading: number | null;
-  /** Port verbunden (mit Leiter oder anderem Port). */
+  /** Davon mechanische Reibungswärme in W. */
+  frictionHeat: number;
+  /**
+   * Drehmoment in N·m. Maschine, Antrieb, Bremse, Lager, Last: auf die Welle wirkend
+   * (positiv = im Uhrzeigersinn). Getriebe, Kupplung: von Seite A aufgenommen.
+   */
+  torque: number;
+  /** An die Welle abgegebene mechanische Leistung in W (Getriebe, Kupplung: von A nach B). */
+  mech: number;
+  /** Port verbunden (mit Leiter, Welle oder gleichartigem Port). */
   connected: boolean[];
 }
 
+/** Eigenträgheit kleiner Wellenteile (Kupplungshälfte, Getriebeseite, Lager …) in kg·m². */
+export const PART_INERTIA = 1e-4;
+
+/** Trägheitsmoment einer Wellenseite des Bauteils in kg·m². */
+export function sideInertia(def: ComponentDefinition, c: ComponentInstance): number {
+  return shaftSides(def.model) === 0 ? 0 : (c.params.inertia ?? PART_INERTIA);
+}
+
+/** Rotationsenergie eines Bauteils in J. */
+export function kineticEnergy(def: ComponentDefinition, c: ComponentInstance): number {
+  const n = shaftSides(def.model);
+  if (n === 0) return 0;
+  const J = sideInertia(def, c);
+  return 0.5 * J * (c.omega[0] ** 2 + (n === 2 ? c.omega[1] ** 2 : 0));
+}
+
 export function cloneComponent(c: ComponentInstance): ComponentInstance {
-  return { ...c, params: { ...c.params } };
+  return { ...c, params: { ...c.params }, omega: [c.omega[0], c.omega[1]] };
 }
 
 const DIRS: readonly (readonly [number, number])[] = [
@@ -104,26 +152,57 @@ export function footprint(def: ComponentDefinition, c: { x: number; y: number; r
   ];
 }
 
+/** Anschlussart: elektrisch (Leiter) oder Welle. Nur gleichartige Anschlüsse verbinden sich. */
+export type PortKind = 'el' | 'mech';
+
+/** Anzahl unabhängiger Wellenseiten: 0 = keine Welle, 1 = durchgehende Welle, 2 = getrennte Seiten A und B. */
+export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
+  switch (model) {
+    case 'gear':
+    case 'clutch':
+      return 2;
+    case 'machine':
+    case 'drive':
+    case 'flywheel':
+    case 'brake':
+    case 'bearing':
+    case 'mload':
+      return 1;
+    default:
+      return 0;
+  }
+}
+
 export interface PortGeometry {
+  kind: PortKind;
   /** Zelle des Ports (Teil des Bauteils). */
   cell: [number, number];
   /** Zellen außerhalb, mit denen der Port verbunden wird. */
   outward: [number, number][];
 }
 
-/** Ports: zweipolig A (Index 0) und B (Index 1); Masse: ein Port, verbunden in alle vier Richtungen. */
+/**
+ * Maschine: zusätzlich zwei Wellenenden quer zur Mitte (Index 2 und 3, durchgehende Welle).
+ * Ports: zweipolig A (Index 0) und B (Index 1); Masse: ein Port, verbunden in alle vier Richtungen.
+ */
 export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: Rotation }): PortGeometry[] {
   if (def.length === 1) {
     return [
       {
+        kind: 'el',
         cell: [c.x, c.y],
         outward: DIRS.map(([dx, dy]) => [c.x + dx, c.y + dy] as [number, number]),
       },
     ];
   }
   const [dx, dy] = DIRS[c.rot]!;
-  return [
-    { cell: [c.x - dx, c.y - dy], outward: [[c.x - 2 * dx, c.y - 2 * dy]] },
-    { cell: [c.x + dx, c.y + dy], outward: [[c.x + 2 * dx, c.y + 2 * dy]] },
+  const kind: PortKind = shaftSides(def.model) > 0 && def.model !== 'machine' ? 'mech' : 'el';
+  const out: PortGeometry[] = [
+    { kind, cell: [c.x - dx, c.y - dy], outward: [[c.x - 2 * dx, c.y - 2 * dy]] },
+    { kind, cell: [c.x + dx, c.y + dy], outward: [[c.x + 2 * dx, c.y + 2 * dy]] },
   ];
+  if (def.model === 'machine') {
+    out.push({ kind: 'mech', cell: [c.x, c.y], outward: [[c.x + dy, c.y - dx]] }, { kind: 'mech', cell: [c.x, c.y], outward: [[c.x - dy, c.y + dx]] });
+  }
+  return out;
 }

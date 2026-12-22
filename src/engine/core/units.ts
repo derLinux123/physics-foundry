@@ -29,6 +29,8 @@ export const MODEL = {
    * Leitungen und Luft übermäßig Wärme austauschen. Gase geben keine Oberflächenwärme ab.
    */
   surfaceHeatTransfer: 200,
+  /** Trägheitsmoment einer Wellenzelle in kg·m²: Stahlstab Ø 1 cm, 1 cm lang (½·m·r²). */
+  shaftInertia: 1e-7,
   /** Untere Temperaturgrenze des Modells in K (Kühlwerkzeug). */
   minTemperatureK: 5,
   /** Obere Temperaturgrenze des Modells in K (Heizwerkzeug). */

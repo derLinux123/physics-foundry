@@ -1,4 +1,4 @@
-# Simulationsregeln (M3)
+# Simulationsregeln (M4)
 
 Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
@@ -32,7 +32,7 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 
 ## Schrittreihenfolge
 
-1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Elektrisches Netz · 6. Wärmeleitung inkl. Phasenwechsel · 7. Bestand/Bilanz.
+1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Elektrisches Netz und Wellen (gekoppelt) · 6. Wärmeleitung inkl. Phasenwechsel · 7. Bestand/Bilanz.
 
 ## Wärme
 
@@ -78,6 +78,17 @@ Abschrecken von Lava (Wasser verdampft, Lava erstarrt), Löschen (Wasser entzieh
 
 **Eingriffe:** Platzieren ersetzt das Material der drei Zellen (extern gebucht) und ist auf freien, nicht von Bauteilen belegten Zellen innerhalb der Welt möglich. Pinsel, Linie, Füllen übermalen Bauteile nicht; der Radierer entfernt ein berührtes Bauteil vollständig. Eine geladene Batterie bringt ihre Ladung als externe Energie mit bzw. nimmt sie beim Entfernen mit.
 
+## Mechanik
+
+Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω ≙ Spannung gegen das Gestell, Drehmoment ≙ Strom, Trägheit ≙ Kapazität):
+
+- Welle: J·(ω − ω₀)/Δt = Σ M, J = Zellen · 1e-7 kg·m² + Bauteile.
+- Maschine (Motor/Generator): k = U_N/ω_N, i = (V_A − V_B + k·ω)/R, Moment −k·i. Elektrische und mechanische Leistung unterscheiden sich genau um i²·R.
+- Reibschluss (Lager, Maschinenreibung, Bremse, Kupplung, Antrieb): M = clamp(M_max · s/0,01, ±M_max) mit Schlupf s in rad/s. Zustände (haftend/gleitend) werden je Tick iteriert.
+- Arbeitslast: M = −P_N/ω_N² · ω. Getriebe: ω_A = i·ω_B, M_B = i·η·M_A (bei Rückspeisung i/η).
+- Alle Verluste (Reibung, Schlupf, Getriebe, Last, ½·J·Δω² des Verfahrens) werden Wärme in den Zellen.
+- Entfernen, Verschieben und Undo buchen Rotationsenergie als externen Eingriff.
+
 ## Kontaktregeln
 
 Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik unverändert aus M1: jedes ungeordnete Nachbarpaar einmal je Tick, erste passende Regel nach Priorität, Umwandlung enthalpieerhaltend.
@@ -88,6 +99,6 @@ Datengetrieben in `src/content/materials/reactions.ts`, derzeit leer. Mechanik u
 
 - Bestand je Material: `Bestand = Start + Werkzeuge + Umwandlung` (exakt, ganzzahlig).
 - Masse: `M = M₀ + M_Werkzeuge` (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse).
-- Energie (Raster + Batteriespeicher): `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen + E_Netzteile` (Gleitkomma, relative Abweichung typ. < 1e-12).
+- Energie (Raster + Batteriespeicher + Rotation): `E = E₀ + E_Werkzeuge + E_Verbrennung + E_Grenzen + E_Oberflächen + E_Netzteile + E_Antriebe` (Gleitkomma, relative Abweichung typ. < 1e-12).
 
 Das Bilanzblatt zeigt alle Terme und die Abweichungen; Tests prüfen sie jeden Tick.

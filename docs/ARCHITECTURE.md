@@ -49,7 +49,7 @@ Seit M2: `temperature` (Float64, K), `latent` (Float64, J auf dem Phasenplateau)
 2. Rasterbewegung: Schwerkraft, Dichte, Ränder – §4.4/2
 3. Kontaktreaktionen (datengetrieben, enthalpieerhaltend) – §4.4/3
 4. Verbrennung (`materials/combustion.ts`): Zünden, Freisetzung, Erlöschen, Ausbrennen – §4.4/3+6
-5. Elektrisches Netz (`electric/network.ts`): Topologie bei Bedarf, MNA-Lösung, Buchung von Joulescher Wärme, Batterieladung und Netzteilenergie – §4.4/5+6
+5. Elektrisches Netz und Wellen (`electric/network.ts`): Topologie bei Bedarf, gemeinsame MNA-Lösung, Buchung von Joulescher Wärme, Batterieladung und Netzteilenergie – §4.4/5+6
 6. Wärmeleitung und Phasenwechsel (`thermal/conduction.ts`, `thermal/energy.ts`), optional Randaustausch – §4.4/6+7
 7. Bestand, Masse, Energie zählen; Bilanz fortschreiben – §4.4/8
 
@@ -64,6 +64,10 @@ Stufe 4 der Bible (Signale) folgt mit M7.
 - `wires.ts`: Leitungssegmente (für „Segment entfernen“) und Leitungsströme per Knotenregel auf baumförmigen Leiterstücken (nur Anzeige, NaN = unbestimmt). `Simulation.planMove()` plant Verschieben/Drehen inkl. nachzuziehender Leitungen; dieselbe Planung speist Vorschau und Befehl.
 - Darstellung: `render/symbols.ts` enthält die Schaltzeichen als SVG-Pfade (Canvas via `Path2D`, Palette als Inline-SVG). Ab `DETAIL_ZOOM` zeichnet der Renderer Leiter als Linien und Bauteile als Schaltzeichen.
 - Messwerte nach Eingriffen im Pausenzustand: `flushCommands()` löst das Netz ohne Zeitfortschritt und ohne Buchung neu.
+
+## Mechanik (M4)
+
+Wellen (Material-Tag `shaft`) und mechanische Ports (`PortKind = 'mech'`) bilden Wellenknoten in `ElectricNetwork.shafts`. Sie werden bewusst nicht als eigenes Netz mit Kopplungsiteration gelöst, sondern im selben Gleichungssystem wie die Elektrik: So ist die Rückwirkung exakt und die Energiebilanz geschlossen. Der Zustand (ω) liegt in `Simulation.shaftOmega` (je Zelle) und `ComponentInstance.omega` (je Bauteilseite), damit er Umbauten, Undo und Speichern übersteht; nach jedem Neuaufbau gleicht `settleShafts` verbundene Teile an.
 
 ## Externe Eingriffe
 
@@ -85,7 +89,7 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Speicherung
 
-`SaveFileV3` (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
+`SaveFileV4` (v1–v3 werden gelesen; v4 ergänzt Drehzahlen) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
 
 IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo, Ansicht, Randaustausch für neue Welten) in `localStorage`.
 
@@ -95,6 +99,6 @@ Manifest, eigene Pixel-Icons (`scripts/make-icons.mjs`), Service Worker aus `src
 
 ## Erweiterungspunkte für M2+
 
-- Mechanik (M4): Wellennetz als weiteres abgeleitetes Netz; Motor/Generator koppeln über einen gemeinsamen Buchungsschritt Elektrik ↔ Welle, Reibung als Wärme über `addEnergy`.
+- Turbinen und Pumpen (M5/M6): als weitere Zweige zwischen Fluid- und Wellenknoten im gemeinsamen System.
 - Neue Stufen in `Simulation.step()` zwischen Reaktionen und Telemetrie.
 - Bauteile mit Ports (`PortKind`) als eigener Zustandsspeicher außerhalb des Rasters; Kopplung über eine zentrale Buchungsstufe (Bible §15 „Modulgrenzen“).

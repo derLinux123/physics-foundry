@@ -7,9 +7,9 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M0 – Fundament | ✅ abgenommen | Zeichnen und Pausieren auf mobilem Viewport |
 | M1 – Materialwelt | ✅ abgenommen | Freies Zeichnen, Bewegung, reproduzierbare Interaktion |
 | M2 – Thermodynamik | ✅ abgenommen | Wärmefluss, reversible Phasenwechsel |
-| M3 – Elektrik DC | ✅ umgesetzt, wartet auf Abnahme | prüfbare Serien-/Parallelschaltungen |
-| M3.1 – Bauen und Lesbarkeit | ✅ umgesetzt, wartet auf Abnahme (zusammen mit M3) | Stromkreise auf dem Handy sauber bauen und lesen |
-| M4 – Mechanik | ⏳ offen | Laständerung wirkt auf Antrieb, Energie bilanziert |
+| M3 – Elektrik DC | ✅ abgenommen | prüfbare Serien-/Parallelschaltungen |
+| M3.1 – Bauen und Lesbarkeit | ✅ abgenommen (mit Oberflächenkühlung 0.3.2) | Stromkreise auf dem Handy sauber bauen und lesen |
+| M4 – Mechanik | ✅ umgesetzt, wartet auf Abnahme | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz | ⏳ offen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ⏳ offen | eigenes Modellkraftwerk baubar |
 | M7 – Automation | ⏳ offen | Regelkreise reagieren auf berechnete Zustände |
@@ -70,10 +70,12 @@ Zwischenrunde nach Nutzerrückmeldung zu M3 („Pixelbrei“, Bauteile kaum unte
 4. **Bauteile bearbeiten:** Bauteil mit dem Bauteil-Werkzeug ziehen verschiebt es, „Drehen“ im Inspektor (oder R) dreht es an Ort und Stelle. Angeschlossene Leitungen werden rechtwinklig nachgezogen (Befehl `move-component`); das Gehäuse nimmt seine Temperatur mit.
 5. **Inspektor:** auf Telefonen ein Blatt zwischen Welt und Werkzeugleiste – die Welt wird kleiner statt verdeckt, das geöffnete Bauteil bleibt sichtbar. Auf breiten Bildschirmen schwebend wie bisher.
 
-## Nächster Meilenstein: M4 – Mechanik (Vorschlag)
+## M4 – Mechanik (umgesetzt)
 
-1. Wellennetz: Wellen-/Achsbauteile mit Trägheitsmoment, Drehzahl, Reibung; gekoppelte Wellen als ein Knoten.
-2. DC-Motor und DC-Generator als gemeinsames Maschinenmodell (Quellenspannung ∝ Drehzahl, Drehmoment ∝ Strom, Innenwiderstand) – koppelt Elektrik und Mechanik in der Energiebilanz.
-3. Antrieb (z. B. Handkurbel/externer Antrieb mit begrenzter Leistung), Bremse/Last, Schwungrad.
-4. Mechanik-Messansicht (Drehzahl, Drehmoment, Richtung).
-5. Tests T09 (Last erhöht Gegenmoment) und T10 (Motor-Generator-Schleife ohne Netto-Energiegewinn).
+1. **Wellen:** Material „Welle“, gezogen mit dem Werkzeug „Verbinden“ (früher „Draht“). Beginnt der Zug an einem eckigen Anschluss, entsteht eine Welle, an einem runden eine Leitung.
+2. **Bauteile:** Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast. Motor und Generator sind dasselbe Maschinenmodell mit anderen Vorgabewerten.
+3. **Kopplung:** Elektrik und Wellen in einem Gleichungssystem; Last wirkt im selben Tick zurück. Alle Verluste werden Wärme, Drehenergie steht in der Bilanz.
+4. **Anzeige:** Mechanikansicht mit Drehzahlen, drehende Wellen in Zeitlupe, Inspektor mit Drehzahl, Moment, Leistung.
+5. **Abnahme:** T09 und T10 automatisiert. Turbinen und Wasserräder (Bible §7.1) folgen mit Fluidnetz und Kopplung (M5/M6).
+
+## Nächster Meilenstein: M5 – Fluidnetz (nach Abnahme von M4)

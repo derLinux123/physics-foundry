@@ -1,8 +1,9 @@
-import { AMMETER_RESISTANCE, FUSE_RESISTANCE, SWITCH_RESISTANCE } from '../../content/components';
+import { AMMETER_RESISTANCE, FUSE_RESISTANCE, GEAR_COMPLIANCE, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
 import type { WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 import { solveLinear } from './linear';
-import { ports, type ComponentDefinition, type ComponentInstance, type ComponentResult, type ComponentStatus } from './types';
+import { MODEL } from '../core/units';
+import { ports, shaftSides, sideInertia, type ComponentDefinition, type ComponentInstance, type ComponentResult, type ComponentStatus, type PortKind } from './types';
 
 export interface ComponentCatalog {
   def(key: string): ComponentDefinition;
@@ -15,12 +16,39 @@ export interface ElectricTotals {
   batteryW: number;
   /** In Wärme umgesetzte Leistung (W). */
   lossW: number;
+  /** Von externen Antrieben an Wellen abgegebene Leistung (W). */
+  driveW: number;
+  /** Mechanische Verlustleistung: Reibung, Schlupf, Getriebe, Lasten (W, nicht in lossW). */
+  frictionW: number;
+}
+
+export const noTotals = (): ElectricTotals => ({ supplyW: 0, batteryW: 0, lossW: 0, driveW: 0, frictionW: 0 });
+
+/** Zusammenhängende starre Welle (Zellen und Bauteile) mit gemeinsamer Drehzahl. */
+export interface ShaftNode {
+  cells: number[];
+  members: { comp: ComponentInstance; def: ComponentDefinition; side: 0 | 1 }[];
 }
 
 type Branch =
   | { kind: 'G'; comp: number; a: number; b: number; g: number }
   | { kind: 'J'; comp: number; a: number; b: number; j: number }
-  | { kind: 'V'; comp: number; a: number; b: number; v: number };
+  | { kind: 'V'; comp: number; a: number; b: number; v: number }
+  /** Gleichstrommaschine: i = g·(Va − Vb + k·ω), Moment auf die Welle −k·i. */
+  | { kind: 'M'; comp: number; a: number; b: number; m: number; g: number; k: number };
+
+/** Mechanische Zweige; Knoten sind Wellen, q = −1 ist das ruhende Gestell. */
+type MechBranch =
+  /** Reibschluss: Moment auf p = clamp(L·s/SLIP_TOLERANCE, ±L) mit Schlupf s = target + ω(q) − ω(p). */
+  | { kind: 'F'; comp: number; p: number; q: number; target: number; limit: number; role: 'drive' | 'loss' | 'clutch' }
+  /** Viskose Last: Moment auf p = −d·ω. */
+  | { kind: 'D'; comp: number; p: number; d: number }
+  /** Getriebe: ω(p) = n·ω(q), Moment τ aus p, n·τ·η nach q (bzw. n·τ/η bei Rückspeisung). */
+  | { kind: 'Z'; comp: number; p: number; q: number; n: number; eff: number };
+
+/** Reibschluss: linear (haftend) oder in ±-Richtung gesättigt. Getriebe: Leistungsrichtung oder verlustfrei. */
+type FrictionMode = 'lin' | '+' | '-';
+type GearMode = 'fwd' | 'back' | 'ideal';
 
 type SourceMode = 'cv' | 'cc+' | 'cc-';
 
@@ -35,6 +63,11 @@ type SourceMode = 'cv' | 'cc+' | 'cc-';
  * Werte: Modifizierte Knotenanalyse (MNA) je Netzinsel, jeden Tick. Ideale Spannungsquellen
  * erhalten eine eigene Stromunbekannte. Singuläre Systeme (z. B. kurzgeschlossene ideale
  * Quelle, parallele ideale Quellen) führen zum Status "invalid" ohne Werte.
+ *
+ * Mechanik (M4): Wellen werden im selben Gleichungssystem gelöst. ω entspricht einer Spannung
+ * gegen das ruhende Gestell, das Drehmoment einem Strom, das Trägheitsmoment einer Kapazität
+ * (implizites Euler-Verfahren). Maschinen koppeln beide Seiten verlustfrei, dadurch wirkt
+ * jede elektrische Last im selben Tick als Gegenmoment.
  */
 export class ElectricNetwork {
   /** Knoten je Zelle (nur Leiterzellen), sonst −1. */
@@ -47,19 +80,32 @@ export class ElectricNetwork {
   nodeRef = new Uint8Array(0);
   /** 1, wenn die Insel des Knotens gültig gelöst wurde. */
   nodeValid = new Uint8Array(0);
+  /** Wellenknoten je Zelle (nur Wellenzellen), sonst −1. */
+  readonly cellShaft: Int32Array;
+  shafts: ShaftNode[] = [];
+  /** Winkelgeschwindigkeit je Welle zu Tickbeginn und (gelöst) am Tickende in rad/s. */
+  shaftOmega = new Float64Array(0);
+  shaftNext = new Float64Array(0);
+  /** Trägheitsmoment je Welle in kg·m². */
+  shaftJ = new Float64Array(0);
   readonly results = new Map<number, ComponentResult>();
-  totals: ElectricTotals = { supplyW: 0, batteryW: 0, lossW: 0 };
+  totals: ElectricTotals = noTotals();
   /** Topologie muss neu aufgebaut werden. */
   dirty = true;
   /** Anzahl Neuaufbauten (Diagnose/Test). */
   rebuilds = 0;
   /** Anzahl Lösungen (z. B. zum Zwischenspeichern abgeleiteter Größen in der Anzeige). */
   solves = 0;
+  /** Lösungen, in denen kein eindeutiger Reibzustand gefunden wurde (Diagnose). */
+  unsettled = 0;
+  private readonly gearTorque = new Map<number, number>();
   private portNodes = new Map<number, number[]>();
+  private mechNodes = new Map<number, number[]>();
   private portConnected = new Map<number, boolean[]>();
 
   constructor(size: number) {
     this.cellNode = new Int32Array(size).fill(-1);
+    this.cellShaft = new Int32Array(size).fill(-1);
   }
 
   rebuild(g: WorldGrid, reg: MaterialRegistry, comps: readonly ComponentInstance[], cat: ComponentCatalog): void {
@@ -67,36 +113,17 @@ export class ElectricNetwork {
     const W = g.width;
     const H = g.height;
     const cn = this.cellNode;
-    cn.fill(-1);
-    // 1. Leiterregionen (4er-Nachbarschaft)
-    let regions = 0;
-    const stack: number[] = [];
-    for (let s = 0; s < g.size; s++) {
-      if (cn[s] !== -1 || g.comp[s] !== 0 || reg.conductor[g.material[s]!] === 0) continue;
-      const r = regions++;
-      cn[s] = r;
-      stack.push(s);
-      while (stack.length > 0) {
-        const i = stack.pop()!;
-        const x = i % W;
-        const y = (i - x) / W;
-        const visit = (j: number): void => {
-          if (cn[j] === -1 && g.comp[j] === 0 && reg.conductor[g.material[j]!] === 1) {
-            cn[j] = r;
-            stack.push(j);
-          }
-        };
-        if (x > 0) visit(i - 1);
-        if (x < W - 1) visit(i + 1);
-        if (y > 0) visit(i - W);
-        if (y < H - 1) visit(i + W);
-      }
-    }
+    const cs = this.cellShaft;
+    // 1. Regionen (4er-Nachbarschaft) aus Leitern bzw. Wellenzellen
+    const regions = floodRegions(g, reg.conductor, cn);
+    const shaftRegions = floodRegions(g, reg.shaft, cs);
     // 2. Union-Find: Regionen, Port-Anschlüsse, gemeinsame Masse
     const parent: number[] = [];
     for (let r = 0; r < regions; r++) parent.push(r);
     const GROUND = parent.length;
     parent.push(GROUND);
+    const SHAFT0 = parent.length;
+    for (let r = 0; r < shaftRegions; r++) parent.push(SHAFT0 + r);
     const find = (a: number): number => {
       while (parent[a] !== a) {
         parent[a] = parent[parent[a]!]!;
@@ -110,12 +137,13 @@ export class ElectricNetwork {
       if (ra !== rb) parent[ra] = rb;
     };
     interface PortRec {
+      kind: PortKind;
       elem: number;
       cell: number;
       outward: number[];
     }
     const byCell = new Map<number, PortRec[]>();
-    const compPorts: { comp: ComponentInstance; recs: PortRec[]; isGround: boolean }[] = [];
+    const compPorts: { comp: ComponentInstance; def: ComponentDefinition; recs: PortRec[]; isGround: boolean }[] = [];
     let hasGround = false;
     for (const c of comps) {
       const def = cat.def(c.key);
@@ -124,7 +152,7 @@ export class ElectricNetwork {
         const elem = parent.length;
         parent.push(elem);
         const outward = p.outward.filter(([x, y]) => x >= 0 && y >= 0 && x < W && y < H).map(([x, y]) => y * W + x);
-        const rec = { elem, cell: p.cell[1] * W + p.cell[0], outward };
+        const rec: PortRec = { kind: p.kind, elem, cell: p.cell[1] * W + p.cell[0], outward };
         recs.push(rec);
         const list = byCell.get(rec.cell) ?? [];
         list.push(rec);
@@ -132,20 +160,22 @@ export class ElectricNetwork {
       }
       const isGround = def.model === 'ground';
       if (isGround) hasGround = true;
-      compPorts.push({ comp: c, recs, isGround });
+      compPorts.push({ comp: c, def, recs, isGround });
     }
     this.portConnected.clear();
-    for (const { comp, recs, isGround } of compPorts) {
+    for (const { comp, def, recs, isGround } of compPorts) {
       const conn: boolean[] = [];
       for (const rec of recs) {
         let connected = false;
+        const map = rec.kind === 'el' ? cn : cs;
+        const base = rec.kind === 'el' ? 0 : SHAFT0;
         for (const o of rec.outward) {
-          if (cn[o]! >= 0) {
-            union(rec.elem, cn[o]!);
+          if (map[o]! >= 0) {
+            union(rec.elem, base + map[o]!);
             connected = true;
           } else if (g.comp[o] !== 0) {
             for (const q of byCell.get(o) ?? []) {
-              if (q.outward.includes(rec.cell)) {
+              if (q.kind === rec.kind && q.outward.includes(rec.cell)) {
                 union(rec.elem, q.elem);
                 connected = true;
               }
@@ -154,6 +184,11 @@ export class ElectricNetwork {
         }
         if (isGround) union(rec.elem, GROUND);
         conn.push(connected);
+      }
+      if (shaftSides(def.model) === 1) {
+        // Durchgehende Welle: beide Wellenenden drehen gemeinsam.
+        const m = recs.filter((q) => q.kind === 'mech');
+        for (let k = 1; k < m.length; k++) union(m[0]!.elem, m[k]!.elem);
       }
       this.portConnected.set(comp.id, conn);
     }
@@ -173,12 +208,50 @@ export class ElectricNetwork {
     for (let r = 0; r < regions; r++) regionNode[r] = node(r);
     for (let i = 0; i < g.size; i++) if (cn[i]! >= 0) cn[i] = regionNode[cn[i]!]!;
     this.portNodes.clear();
-    for (const { comp, recs } of compPorts) this.portNodes.set(comp.id, recs.map((r) => node(r.elem)));
+    for (const { comp, recs } of compPorts) this.portNodes.set(comp.id, recs.filter((r) => r.kind === 'el').map((r) => node(r.elem)));
     this.nodeCount = nodeOf.size;
     this.nodeV = new Float64Array(this.nodeCount);
     this.nodeRef = new Uint8Array(this.nodeCount);
     this.nodeValid = new Uint8Array(this.nodeCount);
+    // 4. Wellen: eigene Nummerierung, Mitglieder und Trägheit
+    const shaftOf = new Map<number, number>();
+    this.shafts = [];
+    const shaft = (elem: number): number => {
+      const r = find(elem);
+      let n = shaftOf.get(r);
+      if (n === undefined) {
+        n = this.shafts.length;
+        shaftOf.set(r, n);
+        this.shafts.push({ cells: [], members: [] });
+      }
+      return n;
+    };
+    for (let i = 0; i < g.size; i++) {
+      if (cs[i]! < 0) continue;
+      cs[i] = shaft(SHAFT0 + cs[i]!);
+      this.shafts[cs[i]!]!.cells.push(i);
+    }
+    this.mechNodes.clear();
+    for (const { comp, def, recs } of compPorts) {
+      const sides = shaftSides(def.model);
+      if (sides === 0) continue;
+      const m = recs.filter((q) => q.kind === 'mech').slice(0, sides).map((q) => shaft(q.elem));
+      m.forEach((n, side) => this.shafts[n]!.members.push({ comp, def, side: side as 0 | 1 }));
+      this.mechNodes.set(comp.id, m);
+    }
+    this.shaftOmega = new Float64Array(this.shafts.length);
+    this.shaftNext = new Float64Array(this.shafts.length);
+    this.shaftJ = new Float64Array(this.shafts.length);
     this.dirty = false;
+  }
+
+  /** Trägheit je Welle aus Zellen und (einstellbaren) Bauteilen. */
+  private updateInertia(): void {
+    this.shafts.forEach((s, k) => {
+      let J = s.cells.length * MODEL.shaftInertia;
+      for (const m of s.members) J += sideInertia(m.def, m.comp);
+      this.shaftJ[k] = J;
+    });
   }
 
   /**
@@ -189,12 +262,28 @@ export class ElectricNetwork {
     this.solves++;
     const modes = new Map<number, SourceMode>();
     const empty = new Set<number>();
+    this.updateInertia();
+    const mech = this.mechBranches(comps, cat);
+    const w0 = this.shaftOmega;
+    const slip = (br: MechBranch & { kind: 'F' }, w: Float64Array): number => br.target + (br.q >= 0 ? w[br.q]! : 0) - w[br.p]!;
+    const friction = new Map<MechBranch, FrictionMode>();
+    const gears = new Map<MechBranch, GearMode>();
+    const gearFlips = new Map<MechBranch, number>();
+    for (const br of mech) {
+      if (br.kind === 'F') {
+        // Startwert aus der bisherigen Drehzahl (zustandslos, damit Laden und Weiterlaufen gleich rechnen).
+        const s = slip(br, w0);
+        friction.set(br, Math.abs(s) <= SLIP_TOLERANCE ? 'lin' : s > 0 ? '+' : '-');
+      } else if (br.kind === 'Z') gears.set(br, 'fwd');
+    }
     for (const c of comps) {
       const m = cat.def(c.key).model;
       if (m === 'source') modes.set(c.id, 'cv');
     }
-    let totals = this.solveOnce(comps, cat, modes, empty);
-    for (let iter = 0; iter < 8; iter++) {
+    const run = (): ElectricTotals => this.solveOnce(comps, cat, modes, empty, mech, friction, gears, dt);
+    let totals = run();
+    let settled = false;
+    for (let iter = 0; iter < MAX_MODE_ITERATIONS; iter++) {
       let changed = false;
       for (const c of comps) {
         const def = cat.def(c.key);
@@ -218,14 +307,87 @@ export class ElectricNetwork {
           }
         }
       }
-      if (!changed) break;
-      totals = this.solveOnce(comps, cat, modes, empty);
+      // Mechanische Zustände; nach einigen Durchläufen nur noch einer je Durchlauf (verhindert Pendeln).
+      const oneByOne = iter >= 10;
+      for (const br of mech) {
+        if (oneByOne && changed) break;
+        if (br.kind === 'F') {
+          const s = slip(br, this.shaftNext);
+          const tol = SLIP_TOLERANCE * (1 + 1e-9);
+          const mode = friction.get(br)!;
+          // Gesättigt bleibt nur gültig, solange der Schlupf in Richtung des Moments über der Toleranz liegt.
+          const next: FrictionMode = mode === 'lin' ? (s > tol ? '+' : s < -tol ? '-' : 'lin') : mode === '+' ? (s < SLIP_TOLERANCE * (1 - 1e-9) ? 'lin' : '+') : s > -SLIP_TOLERANCE * (1 - 1e-9) ? 'lin' : '-';
+          if (next !== mode) {
+            friction.set(br, next);
+            changed = true;
+          }
+        } else if (br.kind === 'Z') {
+          const mode = gears.get(br)!;
+          if (mode === 'ideal') continue;
+          const p = this.gearTorque.get(br.comp)! * this.shaftNext[br.p]!;
+          const next: GearMode = p > 0 ? 'fwd' : p < 0 ? 'back' : mode;
+          if (next !== mode) {
+            const flips = (gearFlips.get(br) ?? 0) + 1;
+            gearFlips.set(br, flips);
+            gears.set(br, flips > 4 ? 'ideal' : next);
+            changed = true;
+          }
+        }
+      }
+      if (!changed) {
+        settled = true;
+        break;
+      }
+      totals = run();
+    }
+    if (!settled && mech.length > 0) {
+      // Keine eindeutigen Reibzustände gefunden: haftend und verlustfrei rechnen. Das kann ein
+      // Momentlimit für einen Tick überschreiten, erzeugt aber nie Energie.
+      this.unsettled++;
+      for (const br of friction.keys()) friction.set(br, 'lin');
+      for (const br of gears.keys()) gears.set(br, 'ideal');
+      totals = run();
     }
     this.totals = totals;
     return totals;
   }
 
-  private solveOnce(comps: readonly ComponentInstance[], cat: ComponentCatalog, modes: Map<number, SourceMode>, empty: Set<number>): ElectricTotals {
+  private mechBranches(comps: readonly ComponentInstance[], cat: ComponentCatalog): MechBranch[] {
+    const out: MechBranch[] = [];
+    for (const c of comps) {
+      const mn = this.mechNodes.get(c.id);
+      if (!mn) continue;
+      const comp = c.id;
+      const p = mn[0]!;
+      const q = mn[1] ?? -1;
+      const v = c.params;
+      const model = cat.def(c.key).model;
+      if (model === 'machine') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.friction!, role: 'loss' });
+      else if (model === 'bearing') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
+      if (c.broken) continue;
+      if (model === 'brake' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
+      else if (model === 'drive' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: v.rpm! * RPM, limit: v.maxTorque!, role: 'drive' });
+      else if (model === 'clutch' && c.closed && p !== q) out.push({ kind: 'F', comp, p, q, target: 0, limit: v.maxTorque!, role: 'clutch' });
+      else if (model === 'mload') out.push({ kind: 'D', comp, p, d: v.ratedPower! / (v.ratedRpm! * RPM) ** 2 });
+      else if (model === 'gear') out.push({ kind: 'Z', comp, p, q, n: v.ratio!, eff: v.efficiency! });
+    }
+    return out;
+  }
+
+  private solveOnce(
+    comps: readonly ComponentInstance[],
+    cat: ComponentCatalog,
+    modes: Map<number, SourceMode>,
+    empty: Set<number>,
+    mech: readonly MechBranch[],
+    friction: ReadonlyMap<MechBranch, FrictionMode>,
+    gears: ReadonlyMap<MechBranch, GearMode>,
+    dt: number,
+  ): ElectricTotals {
+    const S = this.shafts.length;
+    const w0 = this.shaftOmega;
+    const W1 = this.shaftNext;
+    this.gearTorque.clear();
     const n = this.nodeCount;
     const branches: Branch[] = [];
     const status = new Map<number, ComponentStatus>();
@@ -233,7 +395,7 @@ export class ElectricNetwork {
       const def = cat.def(c.key);
       const pn = this.portNodes.get(c.id);
       if (!pn) continue;
-      const a = pn[0]!;
+      const a = pn[0] ?? -1;
       const b = pn[1] ?? a;
       const p = c.params;
       if (c.broken) {
@@ -277,122 +439,216 @@ export class ElectricNetwork {
           branches.push({ kind: 'G', comp: c.id, a, b, g: 1 / AMMETER_RESISTANCE });
           status.set(c.id, 'ok');
           break;
-        case 'voltmeter':
-        case 'ground':
+        case 'machine': {
+          branches.push({ kind: 'M', comp: c.id, a, b, m: this.mechNodes.get(c.id)![0]!, g: 1 / p.resistance!, k: machineConstant(p) });
+          status.set(c.id, 'ok');
+          break;
+        }
+        case 'drive':
+        case 'brake':
+        case 'clutch':
+          status.set(c.id, c.closed ? 'ok' : 'open');
+          break;
+        default:
           status.set(c.id, 'ok');
           break;
       }
     }
 
-    // Netzinseln über alle Zweige
-    const parent = new Int32Array(n);
-    for (let i = 0; i < n; i++) parent[i] = i;
-    const find = (x: number): number => {
-      while (parent[x] !== x) {
-        parent[x] = parent[parent[x]!]!;
-        x = parent[x]!;
-      }
-      return x;
-    };
+    // Elektrische Inseln (eigener Bezug) und gekoppelte Gruppen (gemeinsam gelöst; Wellen ab Index n)
+    const el = makeUnionFind(n);
+    const all = makeUnionFind(n + S);
+    const find = el.find;
     for (const br of branches) {
-      const ra = find(br.a);
-      const rb = find(br.b);
-      if (ra !== rb) parent[ra] = rb;
+      el.union(br.a, br.b);
+      all.union(br.a, br.b);
+      if (br.kind === 'M') all.union(br.a, n + br.m);
     }
-    const islands = new Map<number, { nodes: number[]; branches: Branch[] }>();
-    for (let i = 0; i < n; i++) {
-      const r = find(i);
-      let isl = islands.get(r);
-      if (!isl) {
-        isl = { nodes: [], branches: [] };
-        islands.set(r, isl);
+    for (const br of mech) if (br.kind !== 'D' && br.q >= 0) all.union(n + br.p, n + br.q);
+    interface Group {
+      nodes: number[];
+      shafts: number[];
+      branches: Branch[];
+      mech: MechBranch[];
+    }
+    const groups = new Map<number, Group>();
+    const groupOf = (k: number): Group => {
+      const r = all.find(k);
+      let gr = groups.get(r);
+      if (!gr) {
+        gr = { nodes: [], shafts: [], branches: [], mech: [] };
+        groups.set(r, gr);
       }
-      isl.nodes.push(i);
-    }
-    for (const br of branches) islands.get(find(br.a))!.branches.push(br);
+      return gr;
+    };
+    for (let i = 0; i < n; i++) groupOf(i).nodes.push(i);
+    for (let k = 0; k < S; k++) groupOf(n + k).shafts.push(k);
+    for (const br of branches) groupOf(br.a).branches.push(br);
+    for (const br of mech) groupOf(n + br.p).mech.push(br);
 
     const V = this.nodeV;
     V.fill(0);
+    W1.set(w0);
     this.nodeRef.fill(0);
     this.nodeValid.fill(1);
+    const gRoot = this.groundNode >= 0 ? find(this.groundNode) : -1;
     /** Strom der Spannungsquellen (Zweigindex → A). */
     const vCurrent = new Map<Branch, number>();
-    for (const isl of islands.values()) {
-      const ref = this.groundNode >= 0 && find(this.groundNode) === find(isl.nodes[0]!) ? this.groundNode : isl.nodes[0]!;
-      if (ref === this.groundNode) for (const k of isl.nodes) this.nodeRef[k] = 1;
-      const driven = isl.branches.some((b) => b.kind !== 'G');
-      if (!driven) continue; // ohne Quelle: alle Potentiale 0, keine Ströme
+    const torque = new Map<MechBranch, number>();
+    for (const gr of groups.values()) {
+      // Bezugsknoten je elektrischer Insel: Masse, sonst erster Knoten
       const idx = new Map<number, number>();
-      for (const k of isl.nodes) if (k !== ref) idx.set(k, idx.size);
-      const vb = isl.branches.filter((b) => b.kind === 'V');
-      const N = idx.size + vb.length;
+      const refs = new Set<number>();
+      for (const k of gr.nodes) {
+        const r = find(k);
+        if (r === gRoot) this.nodeRef[k] = 1;
+        if (!refs.has(r)) {
+          refs.add(r);
+          idx.set(r === gRoot ? this.groundNode : k, -1);
+        }
+      }
+      const driven = gr.shafts.length > 0 || gr.branches.some((b) => b.kind !== 'G');
+      if (!driven) continue; // ohne Quelle: alle Potentiale 0, keine Ströme
+      let size = 0;
+      for (const k of gr.nodes) if (!idx.has(k)) idx.set(k, size++);
+      const widx = new Map<number, number>();
+      for (const k of gr.shafts) widx.set(k, size++);
+      const vb = gr.branches.filter((b) => b.kind === 'V');
+      const zb = gr.mech.filter((b) => b.kind === 'Z');
+      const vRow = size;
+      const zRow = size + vb.length;
+      const N = zRow + zb.length;
       const A = new Float64Array(N * N);
       const rhs = new Float64Array(N);
-      const at = (k: number): number => (k === ref ? -1 : idx.get(k)!);
-      for (const br of isl.branches) {
+      const at = (k: number): number => idx.get(k)!;
+      const add = (row: number, col: number, v: number): void => {
+        if (row >= 0 && col >= 0) A[row * N + col]! += v;
+      };
+      const addRhs = (row: number, v: number): void => {
+        if (row >= 0) rhs[row]! += v;
+      };
+      const addG = (a: number, b: number, g: number): void => {
+        add(a, a, g);
+        add(b, b, g);
+        add(a, b, -g);
+        add(b, a, -g);
+      };
+      for (const br of gr.branches) {
         const a = at(br.a);
         const b = at(br.b);
-        if (br.kind === 'G') {
-          if (a >= 0) A[a * N + a]! += br.g;
-          if (b >= 0) A[b * N + b]! += br.g;
-          if (a >= 0 && b >= 0) {
-            A[a * N + b]! -= br.g;
-            A[b * N + a]! -= br.g;
-          }
-        } else if (br.kind === 'J') {
-          if (a >= 0) rhs[a]! -= br.j;
-          if (b >= 0) rhs[b]! += br.j;
+        if (br.kind === 'G') addG(a, b, br.g);
+        else if (br.kind === 'J') {
+          addRhs(a, -br.j);
+          addRhs(b, br.j);
+        } else if (br.kind === 'M') {
+          const m = widx.get(br.m)!;
+          const gk = br.g * br.k;
+          addG(a, b, br.g);
+          add(a, m, gk);
+          add(b, m, -gk);
+          add(m, a, gk);
+          add(m, b, -gk);
+          add(m, m, gk * br.k);
         }
       }
       vb.forEach((br, k) => {
-        const row = idx.size + k;
+        const row = vRow + k;
         const a = at(br.a);
         const b = at(br.b);
-        if (a >= 0) {
-          A[a * N + row]! += 1;
-          A[row * N + a]! -= 1;
-        }
-        if (b >= 0) {
-          A[b * N + row]! -= 1;
-          A[row * N + b]! += 1;
-        }
+        add(a, row, 1);
+        add(row, a, -1);
+        add(b, row, -1);
+        add(row, b, 1);
         rhs[row] = br.v;
+      });
+      // Wellen: J/dt·(ω − ω₀) = Summe der Momente
+      for (const k of gr.shafts) {
+        const m = widx.get(k)!;
+        const c = this.shaftJ[k]! / dt;
+        add(m, m, c);
+        addRhs(m, c * w0[k]!);
+      }
+      for (const br of gr.mech) {
+        const p = widx.get(br.p)!;
+        if (br.kind === 'D') add(p, p, br.d);
+        else if (br.kind === 'F') {
+          const q = br.q >= 0 ? widx.get(br.q)! : -1;
+          const mode = friction.get(br)!;
+          if (mode === 'lin') {
+            const gm = br.limit / SLIP_TOLERANCE;
+            addG(p, q, gm);
+            addRhs(p, gm * br.target);
+            addRhs(q, -gm * br.target);
+          } else {
+            const T = mode === '+' ? br.limit : -br.limit;
+            addRhs(p, T);
+            addRhs(q, -T);
+          }
+        }
+      }
+      zb.forEach((br, k) => {
+        const row = zRow + k;
+        const p = widx.get(br.p)!;
+        const q = widx.get(br.q)!;
+        add(p, row, 1);
+        add(q, row, -br.n * gearFactor(br.eff, gears.get(br)!));
+        add(row, p, 1);
+        add(row, q, -br.n);
+        add(row, row, -GEAR_COMPLIANCE);
       });
       const x = solveLinear(A, rhs, N);
       if (!x) {
-        for (const k of isl.nodes) this.nodeValid[k] = 0;
-        for (const br of isl.branches) status.set(br.comp, 'invalid');
+        // Keine Werte erfinden: Wellen behalten ihre Drehzahl, es fließt keine Energie.
+        for (const k of gr.nodes) this.nodeValid[k] = 0;
+        for (const br of gr.branches) status.set(br.comp, 'invalid');
+        for (const br of gr.mech) status.set(br.comp, 'invalid');
         continue;
       }
-      for (const [k, j] of idx) V[k] = x[j]!;
-      vb.forEach((br, k) => vCurrent.set(br, x[idx.size + k]!));
+      for (const [k, j] of idx) V[k] = j >= 0 ? x[j]! : 0;
+      for (const [k, j] of widx) W1[k] = x[j]!;
+      vb.forEach((br, k) => vCurrent.set(br, x[vRow + k]!));
+      zb.forEach((br, k) => torque.set(br, x[zRow + k]!));
+      for (const br of gr.mech) {
+        if (br.kind === 'D') torque.set(br, -br.d * W1[br.p]!);
+        else if (br.kind === 'F') {
+          const mode = friction.get(br)!;
+          const s = br.target + (br.q >= 0 ? W1[br.q]! : 0) - W1[br.p]!;
+          torque.set(br, mode === 'lin' ? (br.limit / SLIP_TOLERANCE) * s : mode === '+' ? br.limit : -br.limit);
+        } else this.gearTorque.set(br.comp, torque.get(br)!);
+      }
     }
 
     // Ergebnisse je Bauteil
     this.results.clear();
-    const totals: ElectricTotals = { supplyW: 0, batteryW: 0, lossW: 0 };
+    const totals = noTotals();
     const byComp = new Map<number, Branch[]>();
     for (const br of branches) {
       const l = byComp.get(br.comp) ?? [];
       l.push(br);
       byComp.set(br.comp, l);
     }
+    const mechByComp = new Map<number, MechBranch[]>();
+    for (const br of mech) {
+      const l = mechByComp.get(br.comp) ?? [];
+      l.push(br);
+      mechByComp.set(br.comp, l);
+    }
     for (const c of comps) {
       const def = cat.def(c.key);
       const pn = this.portNodes.get(c.id);
       if (!pn) continue;
-      const a = pn[0]!;
+      const a = pn[0] ?? -1;
       const b = pn[1] ?? a;
-      const valid = this.nodeValid[a] === 1 && this.nodeValid[b] === 1;
+      const valid = a < 0 || (this.nodeValid[a] === 1 && this.nodeValid[b] === 1);
       let st = status.get(c.id) ?? 'ok';
       const connected = this.portConnected.get(c.id) ?? [];
-      const res: ComponentResult = { u: 0, i: 0, p: 0, heat: 0, status: st, reading: null, connected };
+      const res: ComponentResult = { u: 0, i: 0, p: 0, heat: 0, frictionHeat: 0, torque: 0, mech: 0, status: st, reading: null, connected };
       if (st === 'invalid' || !valid) {
         res.status = 'invalid';
         this.results.set(c.id, res);
         continue;
       }
-      const sameIsland = find(a) === find(b);
+      const sameIsland = a >= 0 && find(a) === find(b);
       const u = sameIsland ? V[b]! - V[a]! : 0;
       res.u = u;
       let i = 0;
@@ -404,14 +660,40 @@ export class ElectricNetwork {
           heat += ib * ib / br.g;
         } else if (br.kind === 'J') {
           i += br.j;
+        } else if (br.kind === 'M') {
+          const w = W1[br.m]!;
+          i = br.g * (V[br.a]! - V[br.b]! + br.k * w);
+          heat = (i * i) / br.g;
+          res.torque -= br.k * i;
+          res.mech -= br.k * i * w;
         } else {
           i += vCurrent.get(br) ?? 0;
         }
       }
       if (def.model === 'battery') heat = i * i * c.params.internalResistance!; // Thevenin-Verlust, nicht Norton
+      for (const br of mechByComp.get(c.id) ?? []) {
+        const T = torque.get(br) ?? 0;
+        const wp = W1[br.p]!;
+        if (br.kind === 'Z') {
+          const out = br.n * T * gearFactor(br.eff, gears.get(br)!) * W1[br.q]!;
+          res.torque = T;
+          res.mech = out;
+          res.frictionHeat += T * wp - out;
+        } else if (br.kind === 'F' && br.role === 'clutch') {
+          res.torque = -T;
+          res.mech = -T * W1[br.q]!;
+          res.frictionHeat += T * (W1[br.q]! - wp);
+        } else {
+          res.torque += T;
+          res.mech += T * wp;
+          if (br.kind === 'F' && br.role === 'drive') totals.driveW += T * wp;
+          else res.frictionHeat -= T * wp;
+        }
+      }
       res.i = i;
       res.p = -u * i;
-      res.heat = heat;
+      res.heat = heat + res.frictionHeat;
+      totals.frictionW += res.frictionHeat;
       if (def.model === 'source') totals.supplyW += u * i;
       if (def.model === 'battery') totals.batteryW += (st === 'empty' ? 0 : c.params.voltage!) * i;
       totals.lossW += heat;
@@ -433,4 +715,71 @@ export class ElectricNetwork {
   portNodesOf(id: number): readonly number[] | undefined {
     return this.portNodes.get(id);
   }
+
+  /** Wellenknoten der Seiten A und B (durchgehende Welle: ein Eintrag). */
+  shaftNodesOf(id: number): readonly number[] | undefined {
+    return this.mechNodes.get(id);
+  }
+}
+
+const MAX_MODE_ITERATIONS = 60;
+/** U/min → rad/s */
+export const RPM = Math.PI / 30;
+
+/** Maschinenkonstante k in V·s/rad (= N·m/A) aus Nennspannung und Leerlaufdrehzahl. */
+export function machineConstant(p: Record<string, number>): number {
+  return p.ratedVoltage! / (p.ratedRpm! * RPM);
+}
+
+function gearFactor(eff: number, mode: GearMode): number {
+  return mode === 'fwd' ? eff : mode === 'back' ? 1 / eff : 1;
+}
+
+function makeUnionFind(n: number): { find: (x: number) => number; union: (a: number, b: number) => void } {
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]!]!;
+      x = parent[x]!;
+    }
+    return x;
+  };
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+  return { find, union };
+}
+
+/** Nummeriert zusammenhängende freie Zellen der Maske in out (sonst −1); gibt die Anzahl zurück. */
+function floodRegions(g: WorldGrid, mask: Uint8Array, out: Int32Array): number {
+  const W = g.width;
+  const H = g.height;
+  out.fill(-1);
+  let regions = 0;
+  const stack: number[] = [];
+  for (let s = 0; s < g.size; s++) {
+    if (out[s] !== -1 || g.comp[s] !== 0 || mask[g.material[s]!] === 0) continue;
+    const r = regions++;
+    out[s] = r;
+    stack.push(s);
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      const x = i % W;
+      const y = (i - x) / W;
+      const visit = (j: number): void => {
+        if (out[j] === -1 && g.comp[j] === 0 && mask[g.material[j]!] === 1) {
+          out[j] = r;
+          stack.push(j);
+        }
+      };
+      if (x > 0) visit(i - 1);
+      if (x < W - 1) visit(i + 1);
+      if (y > 0) visit(i - W);
+      if (y < H - 1) visit(i + W);
+    }
+  }
+  return regions;
 }

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0] – 2026-12-22 – M4 Mechanik (zur Abnahme)
+
+### Hinzugefügt
+- Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; mit der Elektrik gemeinsam gelöst.
+- Mechanikansicht mit Drehzahlen, animierte Wellen, Mechanikwerte in Inspektor und Bilanz.
+- Speicherformat v4 mit Drehzahlen (v1–v3 werden weiter gelesen).
+
+### Geändert
+- Werkzeug „Draht“ heißt „Verbinden“ und zieht je nach Anschluss Leitung oder Welle. Kabel und Welle in der Palette wählen es direkt.
+- Gesperrte Leitungen werden beim Verschieben nicht mehr teilweise gezogen.
+
+### Behoben
+- Über das Weltmenü erstellte Welten hatten keine Oberflächenkühlung, obwohl sie eingestellt war.
+- Im Querformat verdeckte der Inspektor den Ansichtsknopf.
+- Doku: Messwerte zur Kühlung korrigiert (Heizelement 100 W ≈ 200 °C statt 115 °C).
+
 ## [0.3.2] – 2026-12-22 – Oberflächenkühlung und Kabel (zur Abnahme mit M3/M3.1)
 
 ### Hinzugefügt

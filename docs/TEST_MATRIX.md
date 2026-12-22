@@ -14,7 +14,8 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | T06 | Zwei 6 Ω in Reihe | M3 | ✅ | `electric.test.ts` (1 A, je 6 W) |
 | T07 | Zwei 6 Ω parallel | M3 | ✅ | `electric.test.ts` (4 A, 48 W) |
 | T08 | Unterbrochener Stromkreis | M3 | ✅ | `electric.test.ts` (offener Schalter: 0 A, Spannung am Schalter; Potentiale nur mit Masse) |
-| T09–T10 | Generator/Motor | M4 | ⏳ | |
+| T09 | Angetriebener Generator, Last wird erhöht | M4 | ✅ | `tests/integration/mechanics.test.ts` (Gegenmoment steigt; Antrieb an der Momentgrenze verliert Drehzahl und Spannung) |
+| T10 | Motor-Generator-Schleife ohne externe Energie | M4 | ✅ | `mechanics.test.ts` (Rotationsenergie fällt in jedem Tick bis zum Stillstand) |
 | T11–T12 | Pumpe, Fluidvolumen | M5 | ⏳ | |
 | T13–T14 | Gekoppelte Anlage | M6 | ⏳ | |
 | T15 | Hystereseregelung | M7 | ⏳ | |
@@ -43,7 +44,9 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | Elektrik-Einheiten | `tests/unit/electric.test.ts` | Löser regulär/singulär/schlecht konditioniert, Bauteilkatalog, Leiter-Validierung, Speicherformat v3 (Rundreise, ungültige Bauteile, v2 ohne Bauteile) |
 | Leitungen/Bearbeiten | `tests/integration/wires.test.ts` | L-Führung, Segment endet an Abzweigung, Leitungsströme aus Knotenregel (Reihenkreis, Masse als Einspeisung), Masche → unbestimmt (NaN), Verschieben mit Nachziehen (Bilanz, Temperatur, Ladung, Undo), Drehen an Ort, Ziel belegt/außerhalb abgelehnt |
 | E2E Elektrik | `tests/e2e/electric.spec.ts` | Kreis mit Draht-Werkzeug bauen (Einrasten, 1 Zelle breit, Ausweichen um Bauteile), automatische Arbeitsansicht, Schalter per Antippen/Inspektor, Inspektor verdeckt Bauteil nicht, Leitungsstrom, Drehen, Verschieben durch Ziehen, Segment entfernen + Undo, Bilanz nach Laufen, Elektrikansicht |
-| E2E Thermik | `tests/e2e/thermal.spec.ts` | Heizen/Kühlen per Gedrückthalten (Maus und Touch), externe Energie gebucht, Energieabweichung nach Laufen, Temperaturansicht mit Legende, Bilanzblatt, Umgebungsoption |
+| Mechanik | `tests/integration/mechanics.test.ts` | Motorhochlauf, Umpolen, Last, Blockade mit Überhitzung, Leerlaufspannung, Schwungrad/Bremse, Getriebe beide Richtungen, parallele und widersprüchliche Getriebe, Kupplung, Port-Arten getrennt, Drehimpuls beim Verbinden, Undo/Verschieben/Leeren, 25 zufällige Maschinenketten (endlich, passiv, bilanziert), Speichern bitgleich |
+| E2E Mechanik | `tests/e2e/mechanic.spec.ts` | Antrieb → gezogene Welle → Generator → Lampe, Mechanikansicht, Welle durchtrennen |
+| E2E Thermik | `tests/e2e/thermal.spec.ts` | Heizen/Kühlen per Gedrückthalten (Maus und Touch), externe Energie gebucht, Energieabweichung nach Laufen, Temperaturansicht mit Legende, Bilanzblatt, Umgebungsoption, neue Welt übernimmt Oberflächenkühlung |
 
 ## Toleranzen
 

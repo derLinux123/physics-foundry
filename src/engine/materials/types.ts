@@ -1,6 +1,6 @@
 export type MaterialId = number;
 export type Phase = 'solid' | 'granular' | 'liquid' | 'gas';
-export type PaletteCategory = 'granular' | 'liquid' | 'gas' | 'solid' | 'electric' | 'environment' | 'hidden';
+export type PaletteCategory = 'granular' | 'liquid' | 'gas' | 'solid' | 'electric' | 'mechanic' | 'environment' | 'hidden';
 
 /**
  * Verbrennung (M2, thermisch): Eine brennbare Zelle entzündet sich, sobald sie die

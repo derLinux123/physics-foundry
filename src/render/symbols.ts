@@ -18,9 +18,12 @@ export interface SymbolLayer {
 export interface SymbolState {
   closed?: boolean;
   blown?: boolean;
+  /** Kennbuchstabe der Maschine (M = Motor, G = Generator). */
+  letter?: string;
 }
 
 const LEADS = 'M0 5H9M21 5H30';
+const SHAFT_ENDS = 'M0 5H10M20 5H30';
 const CIRCLE = 'M10.5 5a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0';
 
 export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolLayer[] {
@@ -79,6 +82,56 @@ export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolL
         { d: 'M0 5H10.5M19.5 5H30', w: 1 },
         { d: CIRCLE, w: 1 },
         { d: 'M12.7 7.4L15 2.6L17.3 7.4M13.6 5.6H16.4', w: 0.9, role: 'accent' },
+      ];
+    case 'machine':
+      return [
+        { d: 'M0 5H10.5M19.5 5H30', w: 1 },
+        { d: 'M15 -0.2V0.8M15 9.2V10.2', w: 2.2 },
+        { d: CIRCLE, w: 1 },
+        s.letter === 'G' ? { d: 'M16.7 3.7A2 2 0 1 0 16.9 5.6H15.4', w: 0.9, role: 'accent' } : { d: 'M13 7.1V3L15 5.6L17 3V7.1', w: 0.9, role: 'accent' },
+        { d: 'M24 1.2V4.2M22.5 2.7H25.5', w: 0.8, role: 'accent' },
+      ];
+    case 'drive':
+      return [
+        { d: SHAFT_ENDS, w: 2.2 },
+        { d: CIRCLE, w: 1 },
+        { d: 'M12.6 5.8A2.6 2.6 0 1 1 17 6.7', w: 0.9, role: 'accent' },
+        { d: 'M15.4 6.2L18.4 5.6L17.6 8.4Z', w: 0, fill: true, role: 'accent' },
+      ];
+    case 'flywheel':
+      return [
+        { d: 'M0 5H30', w: 2.2 },
+        { d: 'M12.6 0.6H17.4V9.4H12.6Z', w: 0, fill: true },
+      ];
+    case 'gear':
+      return [
+        { d: 'M0 5H11M19 5H30', w: 2.2 },
+        { d: 'M11 0.8V9.2', w: 2.6, role: 'accent' },
+        { d: 'M19 2.8V7.2', w: 2.6, role: 'accent' },
+        { d: 'M13.2 2.2H16.8M13.2 7.8H16.8', w: 0.7 },
+      ];
+    case 'clutch':
+      return [
+        { d: s.closed ? 'M0 5H14M16 5H30' : 'M0 5H12M18 5H30', w: 2.2 },
+        { d: s.closed ? 'M14 1V9M16 1V9' : 'M12 1V9M18 1V9', w: 1.4, role: 'accent' },
+      ];
+    case 'brake':
+      return [
+        { d: 'M0 5H30', w: 2.2 },
+        { d: 'M15 1.8V8.2', w: 1.6 },
+        { d: s.closed ? 'M12 1.2H18M12 8.8H18' : 'M12 0H18M12 10H18', w: 1.6, role: 'accent' },
+      ];
+    case 'bearing':
+      return [
+        { d: 'M0 5H30', w: 2.2 },
+        { d: 'M11 1.6H19M11 8.4H19', w: 1 },
+        { d: 'M13 2.6a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0M15.4 2.6a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0M13 7.4a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0M15.4 7.4a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0', w: 0, fill: true, role: 'accent' },
+      ];
+    case 'mload':
+      return [
+        { d: SHAFT_ENDS, w: 2.2 },
+        { d: CIRCLE, w: 1 },
+        { d: 'M12 3.3L18 6.7M12 6.7L18 3.3M15 1.8V8.2', w: 0.8, role: 'accent' },
       ];
     case 'ground':
       return [

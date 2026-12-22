@@ -7,8 +7,8 @@
  * Masse in kg (Bewegung, Phasenwechsel und Umwandlungen erhalten Masse):
  *   M = M₀ + M_extern
  *
- * Energie in J (Enthalpie des Rasters + in Batterien gespeicherte Energie), bis auf Rundung:
- *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Oberfläche + E_Netzteil
+ * Energie in J (Enthalpie des Rasters + Batterieladung + Rotationsenergie), bis auf Rundung:
+ *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Oberfläche + E_Netzteil + E_Antrieb
  * E_Verbrennung ist der in den Zellen verbliebene Teil der freigesetzten chemischen
  * Energie; der Rest (Abgasverlust) verlässt das Modell und wird nur protokolliert.
  */
@@ -27,8 +27,14 @@ export class MaterialLedger {
   energySurface = 0;
   /** Von externen Netzteilen gelieferte elektrische Energie (J). */
   energySupply = 0;
+  /** Von externen Antrieben an Wellen geleistete Arbeit (J). */
+  energyDrive = 0;
   /** Davon bzw. insgesamt in Batterien gespeichert (J, Teil von energyNow). */
   energyStored = 0;
+  /** Aktuelle Rotationsenergie (J, Teil von energyNow). */
+  energyKinetic = 0;
+  /** Mechanisch durch Reibung, Schlupf und Lasten in Wärme umgesetzte Energie (J, nur Protokoll). */
+  frictionHeat = 0;
   /** Elektrisch in Wärme umgesetzte Energie seit Bilanzbeginn (J, nur Protokoll). */
   electricHeat = 0;
   energyNow = 0;
@@ -66,6 +72,8 @@ export class MaterialLedger {
     this.energyBoundary = 0;
     this.energySurface = 0;
     this.energySupply = 0;
+    this.energyDrive = 0;
+    this.frictionHeat = 0;
     this.electricHeat = 0;
     this.chemicalReleased = 0;
     this.exhaustLoss = 0;
@@ -86,12 +94,12 @@ export class MaterialLedger {
 
   /** Energieabweichung in J (Rundungsfehler; sollte nahe 0 sein). */
   energyResidual(): number {
-    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySurface + this.energySupply);
+    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySurface + this.energySupply + this.energyDrive);
   }
 
   /** Relative Energieabweichung bezogen auf den größten Bilanzterm. */
   energyResidualRelative(): number {
-    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySurface), Math.abs(this.energySupply));
+    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySurface), Math.abs(this.energySupply), Math.abs(this.energyDrive));
     return Math.abs(this.energyResidual()) / scale;
   }
 

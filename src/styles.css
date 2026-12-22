@@ -845,7 +845,7 @@ td.bad {
 
 .inspector .param {
   display: grid;
-  grid-template-columns: 1fr 96px 24px;
+  grid-template-columns: 1fr 96px 44px;
   align-items: center;
   gap: 6px;
 }
@@ -876,6 +876,14 @@ td.bad {
 }
 
 @media (min-width: 760px), (orientation: landscape) and (max-height: 540px) {
+  /* Der schwebende Inspektor liegt links: Ansichtsknopf nach rechts unter die Statusanzeige. */
+  #btn-view {
+    left: auto;
+    right: 8px;
+    bottom: auto;
+    top: 40px;
+  }
+
   .inspector {
     grid-area: stage;
     align-self: start;

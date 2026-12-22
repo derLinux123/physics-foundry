@@ -5,15 +5,16 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 
 > **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
 
-## Stand: M3 – Elektrik DC (zur Abnahme)
+## Stand: M4 – Mechanik (zur Abnahme)
 
 | Bereich | Stand |
 |---|---|
 | M0 Fundament | ✅ Vite + TypeScript strict, Tests, PWA (Manifest, Icons, Service Worker), Raster, Touch-/Maus-Eingabe |
 | M1 Materialwelt | ✅ abgenommen: Materialien, Schwerkraft/Dichte, Werkzeuge, Undo/Redo, Speichern/Laden/Export |
 | M2 Thermodynamik | ✅ abgenommen: Wärmeleitung, Phasenwechsel mit latenter Wärme (Eis/Wasser/Dampf, Stein/Lava), thermische Verbrennung, Heizen/Kühlen, Temperaturansicht, Energie- und Massenbilanz |
-| M3 Elektrik DC | ✅ Leitungen, Netzteil, Batterie, Lasten, Schalter, Sicherung, Messgeräte, Masse; Knotenanalyse; Verlustwärme ins Wärmefeld |
-| M4–M9 | ⏳ nicht begonnen (Mechanik, Fluidnetz, Kopplung, Automation …) |
+| M3 Elektrik DC | ✅ abgenommen: Leitungen, Netzteil, Batterie, Lasten, Schalter, Sicherung, Messgeräte, Masse; Knotenanalyse; Verlustwärme ins Wärmefeld |
+| M4 Mechanik | ✅ Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Last; mit der Elektrik gekoppelt |
+| M5–M9 | ⏳ nicht begonnen (Fluidnetz, Kopplung, Automation …) |
 
 Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
 
@@ -45,10 +46,10 @@ Für die Installation auf dem iPhone muss der Build über **HTTPS** ausgeliefert
 | Start/Pause | ⏯ | Leertaste |
 | Einzelschritt | ⏭ | `.` |
 | Undo/Redo | ↶ ↷ | Strg/⌘+Z, Strg/⌘+Umschalt+Z |
-| Ansicht Material/Temperatur/Elektrik | Knopf unten links | `T` |
+| Ansicht Material/Temperatur/Elektrik/Mechanik | Knopf unten links | `T` |
 | Bauteil drehen | „Drehen“ | `R` |
 
-Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Bauteil (Palette „Elektrik“; Tippen setzt, Tippen auf ein Bauteil öffnet es), Heizen und Kühlen (gedrückt halten, ±300 K/s), Pipette (prüft Zelle und übernimmt Material), Hand.
+Werkzeuge: Pinsel, Radierer, Linie, Rechteck, Kreis (jeweils Kontur oder gefüllt), Füllen, Bauteil (Palette „Elektrik“ und „Mechanik“; Tippen setzt, Tippen auf ein Bauteil öffnet es), Heizen und Kühlen (gedrückt halten, ±300 K/s), Pipette (prüft Zelle und übernimmt Material), Hand.
 Weltmenü (☰): neue leere Welt (Größe, Seed), Wärmeaustausch der Weltgrenzen, mehrere lokale Spielstände, Autosave, Export/Import als `.pfworld.json`.
 Bilanz (▥): Energie (Start, Werkzeuge, Verbrennung, Weltgrenzen, Abweichung), Masse, Bestand je Material mit Umwandlungen.
 
