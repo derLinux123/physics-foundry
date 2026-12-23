@@ -16,6 +16,8 @@ export type Preview =
   | { kind: 'rect'; x0: number; y0: number; x1: number; y1: number; diameter: number; filled: boolean }
   | { kind: 'circle'; cx: number; cy: number; r: number; diameter: number; filled: boolean }
   | { kind: 'marker'; x: number; y: number }
+  /** Umriss des im Inspektor geöffneten Bauteils. */
+  | { kind: 'selection'; cells: [number, number][] }
   | { kind: 'component'; key: string; x: number; y: number; rot: Rotation; valid: boolean; wires?: { cells: [number, number][]; blocked: boolean }[] }
   /** Verbinden-Werkzeug: geplante Zellen, Sperren durch Bauteile, Anschlussstatus der Enden. */
   | { kind: 'wire'; cells: [number, number][]; blocked: boolean; ends: [boolean, boolean]; color: readonly [number, number, number] }
@@ -896,6 +898,18 @@ export class Renderer {
         const s = camera.worldToScreen(p.x, p.y);
         ctx.setLineDash([]);
         ctx.strokeRect(s.x - 1, s.y - 1, z + 2, z + 2);
+        break;
+      }
+      case 'selection': {
+        const xs = p.cells.map(([x]) => x);
+        const ys = p.cells.map(([, y]) => y);
+        const x0 = Math.min(...xs);
+        const y0 = Math.min(...ys);
+        const s = camera.worldToScreen(x0, y0);
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#4fb3ff';
+        ctx.strokeRect(s.x - 3, s.y - 3, (Math.max(...xs) - x0 + 1) * z + 6, (Math.max(...ys) - y0 + 1) * z + 6);
         break;
       }
       case 'line': {

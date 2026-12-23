@@ -236,6 +236,18 @@ input:focus-visible {
   cursor: crosshair;
 }
 
+#world.hand {
+  cursor: grab;
+}
+
+#world.hand:active {
+  cursor: grabbing;
+}
+
+#world.hand.pointing {
+  cursor: pointer;
+}
+
 /* Inspektor: auf Telefonen als Blatt zwischen Welt und Dock (die Welt wird kleiner, nicht verdeckt),
    auf breiten Bildschirmen schwebend über der Welt. */
 .inspector {
@@ -351,26 +363,20 @@ i {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  max-height: 65dvh;
+  overflow-y: auto; /* nur Notbehelf für sehr niedrige Fenster, auch per Mausrad */
 }
 
 .tools {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-
-.tools::-webkit-scrollbar,
-.swatches::-webkit-scrollbar {
-  display: none;
 }
 
 .tool {
-  flex: 1 0 auto;
-  min-width: 50px;
-  height: 50px;
-  padding: 2px 4px;
+  min-width: 0;
+  height: 46px;
+  padding: 2px 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -382,6 +388,7 @@ i {
 
 .tool.active,
 .swatch.active,
+.tab.active,
 .chip.active {
   color: var(--text);
   border-color: var(--accent);
@@ -389,6 +396,7 @@ i {
 }
 
 .options {
+  min-height: var(--touch); /* gleich hoch für jedes Werkzeug, sonst springt die Welt */
   display: flex;
   align-items: center;
   gap: 8px;
@@ -449,10 +457,31 @@ i {
   max-width: 9em;
   overflow: hidden;
   white-space: nowrap;
+  font-size: 13px;
+  margin-left: auto;
+}
+
+/* Alle Reiter liegen übereinander: Die Palette behält ihre Höhe, die Welt springt beim Wechseln nicht. */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 44px;
+  gap: 4px;
+}
+
+.tab {
+  min-height: 40px;
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 #btn-palette {
-  margin-left: auto;
+  display: grid;
+  place-items: center;
+}
+
+.palette-closed #btn-palette svg {
+  transform: rotate(180deg);
 }
 
 .hint {
@@ -467,47 +496,45 @@ i {
 
 .palette {
   min-width: 0;
+  display: grid;
 }
 
-.palette-closed .palette {
+.palette-closed .palette,
+.inspecting .palette,
+.inspecting.hand-tool .options {
   display: none;
 }
 
 .swatches {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-
-.group {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.group-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  padding-left: 2px;
-}
-
-.group-items {
-  display: flex;
+  grid-area: 1 / 1;
+  visibility: hidden;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  align-content: start;
   gap: 4px;
 }
 
+.swatches.current {
+  visibility: visible;
+}
+
 .swatch {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  padding: 0 10px;
-  white-space: nowrap;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  height: 48px;
+  padding: 2px;
+  font-size: 11px;
+  line-height: 1.05;
+}
+
+.swatch span {
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* --- Sheets --- */
@@ -736,7 +763,7 @@ td.bad {
 @media (orientation: landscape) and (max-height: 540px) {
   #app {
     grid-template-rows: auto minmax(0, 1fr);
-    grid-template-columns: minmax(0, 1fr) 236px;
+    grid-template-columns: minmax(0, 1fr) 300px;
     grid-template-areas: 'top top' 'stage dock';
   }
 
@@ -746,54 +773,55 @@ td.bad {
   }
 
   .dock {
+    max-height: none;
     border-top: none;
     border-left: 1px solid var(--line);
     overflow-y: auto;
     padding-bottom: calc(var(--sab) + 4px);
   }
 
-  .tools {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    overflow: visible;
-  }
-
-  .tool {
-    min-width: 0;
-    height: 46px;
-  }
-
-  .options {
-    flex-wrap: wrap;
-  }
-
-  .size-control {
-    flex: 1 1 100%;
-    max-width: none;
-  }
-
   .hint {
     display: none;
   }
 
-  #btn-palette {
-    margin-left: 0;
-    flex: 1;
-    justify-content: space-between;
+  .legend {
+    width: 170px;
+  }
+
+  .tab {
+    font-size: 12px;
+    padding: 0;
+  }
+
+  .dock .swatch {
+    font-size: 9px;
+    padding: 2px 0;
+    letter-spacing: -0.02em;
+  }
+
+  .dock .tool {
+    font-size: 9px;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* Schmales Dock (Telefon hochkant oder Seitenleiste): Werkzeuge zweizeilig, fünf Kacheln je Reihe */
+@media (max-width: 640px), (orientation: landscape) and (max-height: 540px) {
+  .tools {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .tool {
+    height: 44px;
+    font-size: 9.5px;
   }
 
   .swatches {
-    flex-direction: column;
-    overflow: visible;
-  }
-
-  .group-items {
-    flex-wrap: wrap;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .swatch {
-    flex: 1 0 calc(50% - 4px);
-    padding: 0 8px;
+    font-size: 10px;
   }
 }
 
@@ -876,6 +904,14 @@ td.bad {
 }
 
 @media (min-width: 760px), (orientation: landscape) and (max-height: 540px) {
+  .inspecting:not(.palette-closed) .palette {
+    display: grid;
+  }
+
+  .inspecting.hand-tool .options {
+    display: flex;
+  }
+
   /* Der schwebende Inspektor liegt links: Ansichtsknopf nach rechts unter die Statusanzeige. */
   #btn-view {
     left: auto;

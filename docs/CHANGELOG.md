@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.1] – 2026-12-23 – Bedienung
+
+### Hinzugefügt
+- Hand: Antippen öffnet Bauteile mit Messwerten und Einstellungen; Leitungen, Wellen und Rohre zeigen ihre Werte. Ziehen verschiebt weiterhin die Ansicht.
+- Leitungen zeigen Potential und Strom im Inspektor (Strom nur, wo er eindeutig ist).
+- Das geöffnete Bauteil ist umrandet; der Inspektor verdeckt es nicht.
+
+### Geändert
+- Palette mit vier Reitern (Material, Elektrik, Mechanik, Rohre). Alle Werkzeuge und Teile sind ohne seitliches Scrollen sichtbar.
+- Auf Telefonen im Hochformat ersetzt der Inspektor die Palette, solange er offen ist.
+
+### Behoben
+- Mit der Maus waren Teile außerhalb des sichtbaren Bereichs der Palette nicht erreichbar.
+
 ## [0.5.0] – 2026-12-22 – M5 Fluidnetz und Technik-Ebenen (zur Abnahme)
 
 ### Hinzugefügt

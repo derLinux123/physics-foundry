@@ -23,7 +23,7 @@ export const TOOLS: readonly ToolInfo[] = [
   { id: 'heat', label: 'Heizen', icon: 'flame', sized: true, fillable: false, hint: 'Gedrückt halten: erwärmt um 300 K/s (externe Energie)' },
   { id: 'cool', label: 'Kühlen', icon: 'snow', sized: true, fillable: false, hint: 'Gedrückt halten: kühlt um 300 K/s (externe Energie)' },
   { id: 'pipette', label: 'Pipette', icon: 'pipette', sized: false, fillable: false, hint: 'Zelle prüfen und Material übernehmen' },
-  { id: 'hand', label: 'Hand', icon: 'hand', sized: false, fillable: false, hint: 'Ansicht mit einem Finger verschieben' },
+  { id: 'hand', label: 'Hand', icon: 'hand', sized: false, fillable: false, hint: 'Ziehen verschiebt die Ansicht · Bauteil, Leitung, Welle oder Rohr antippen öffnet die Werte' },
 ];
 
 export function toolInfo(id: ToolId): ToolInfo {

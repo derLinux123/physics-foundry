@@ -76,6 +76,16 @@ export async function dragCells(page: Page, a: [number, number], b: [number, num
   await cdp.detach();
 }
 
+/** Klickt ein Bedienelement; für Kacheln der Palette wird zuerst ihr Reiter geöffnet. */
+export async function select(page: Page, sel: string): Promise<void> {
+  const el = page.locator(sel);
+  if (sel.startsWith('.swatch') && !(await el.isVisible())) {
+    const tab = await el.evaluate((e) => e.closest<HTMLElement>('[data-panel]')!.dataset.panel!);
+    await page.locator(`[data-tab="${tab}"]`).click();
+  }
+  await el.click();
+}
+
 export async function flushFrames(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
 }

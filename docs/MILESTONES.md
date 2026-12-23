@@ -10,7 +10,7 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M3 – Elektrik DC | ✅ abgenommen | prüfbare Serien-/Parallelschaltungen |
 | M3.1 – Bauen und Lesbarkeit | ✅ abgenommen (mit Oberflächenkühlung 0.3.2) | Stromkreise auf dem Handy sauber bauen und lesen |
 | M4 – Mechanik | ✅ abgenommen | Laständerung wirkt auf Antrieb, Energie bilanziert |
-| M5 – Fluidnetz (mit Technik-Ebenen) | ✅ umgesetzt, wartet auf Abnahme | Druckverlust, Flussrichtung, geschlossene Netze |
+| M5 – Fluidnetz (mit Technik-Ebenen) | ✅ abgenommen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ⏳ offen | eigenes Modellkraftwerk baubar |
 | M7 – Automation | ⏳ offen | Regelkreise reagieren auf berechnete Zustände |
 | M8 – Ausbau | ⏳ offen | neue Komponenten fügen sich in bestehende Gesetze |
@@ -90,4 +90,6 @@ Die Ebenen kamen auf Nutzerwunsch dazu: Leitungen ersetzten bisher die Pixel, du
 
 Offen: Turbinen, Wärmetauscher und Dampfdruck in Räumen (M6).
 
-## Nächster Meilenstein: M6 – Integrierte Anlagen (nach Abnahme von M5)
+Nachtrag 0.5.1 auf Nutzerwunsch: Palette mit Reitern statt Scrollen, Hand öffnet Technik.
+
+## Nächster Meilenstein: M6 – Integrierte Anlagen

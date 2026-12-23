@@ -1,10 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { dragCells, flushFrames, hook, openFresh, pause, tapCell } from './helpers';
+import { dragCells, flushFrames, hook, openFresh, pause, select, tapCell } from './helpers';
 
-async function select(page: Page, sel: string): Promise<void> {
-  await page.locator(sel).scrollIntoViewIfNeeded();
-  await page.locator(sel).click();
-}
 
 interface Comp {
   id: number;

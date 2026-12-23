@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openFresh } from './helpers';
+import { openFresh, select } from './helpers';
 
 test.describe('T17 – Oberfläche vollständig erreichbar', () => {
   test('Kopfleiste, Werkzeuge, Optionen und Palette liegen im Viewport bzw. sind erreichbar', async ({ page }) => {
@@ -25,10 +25,11 @@ test.describe('T17 – Oberfläche vollständig erreichbar', () => {
       await expect(btn).toHaveClass(/active/);
     }
     // Jedes Material ist erreichbar und auswählbar.
-    for (const sw of await page.locator('.swatch').all()) {
-      await sw.scrollIntoViewIfNeeded();
-      await sw.click();
-      await expect(sw).toHaveClass(/active/);
+    const keys = await page.locator('.swatch').evaluateAll((els) => els.map((e) => ((e as HTMLElement).dataset.material ? `[data-material="${(e as HTMLElement).dataset.material}"]` : `[data-component="${(e as HTMLElement).dataset.component}"]`)));
+    expect(keys.length).toBeGreaterThan(40);
+    for (const k of keys) {
+      await select(page, `.swatch${k}`);
+      await expect(page.locator(`.swatch${k}`)).toHaveClass(/active/);
     }
     // Die Welt bekommt eine nutzbare Fläche.
     const stage = await page.locator('#world').boundingBox();

@@ -16,8 +16,13 @@ export interface ToolHandlers {
   hover(cell: CellPoint | null): void;
   /** true, wenn das aktive Werkzeug mit einem Finger verschiebt. */
   isHandTool(): boolean;
+  /** Antippen mit dem Hand-Werkzeug, ohne die Ansicht zu verschieben. */
+  tap(cell: CellPoint): void;
   onCameraChange(): void;
 }
+
+/** Weiter als so viele CSS-Pixel bewegt gilt eine Berührung als Verschieben (Finger wackeln stärker). */
+const TAP_SLOP = { mouse: 4, touch: 9 };
 
 type Mode = 'idle' | 'tool' | 'pan' | 'pinch' | 'blocked';
 
@@ -26,12 +31,14 @@ type Mode = 'idle' | 'tool' | 'pan' | 'pinch' | 'blocked';
  * - Ein Finger/Maus links: aktives Werkzeug.
  * - Zwei Finger: verschieben und zoomen; ein laufender Werkzeugstrich wird abgebrochen.
  *   Nach einer Mehrfingergeste ist erst nach Loslassen aller Finger wieder Zeichnen möglich.
- * - Maus rechts/mittel oder Hand-Werkzeug: verschieben. Mausrad: zoomen.
+ * - Maus rechts/mittel oder Hand-Werkzeug: verschieben; Antippen mit der Hand meldet `tap`. Mausrad: zoomen.
  */
 export class PointerController {
   private pointers = new Map<number, { x: number; y: number }>();
   private mode: Mode = 'idle';
   private toolPointer = -1;
+  /** Möglicher Tipp mit der Hand; null, sobald daraus ein Verschieben wird. */
+  private tapStart: { x: number; y: number } | null = null;
   private pinchDist = 0;
   private pinchMid = { x: 0, y: 0 };
 
@@ -76,6 +83,7 @@ export class PointerController {
         this.mode = 'pan';
       } else if (this.tool.isHandTool()) {
         this.mode = 'pan';
+        this.tapStart = p;
       } else {
         this.mode = 'tool';
         this.toolPointer = e.pointerId;
@@ -85,6 +93,7 @@ export class PointerController {
     } else if (this.pointers.size === 2) {
       if (this.mode === 'tool') this.tool.cancel();
       this.toolPointer = -1;
+      this.tapStart = null;
       this.mode = 'pinch';
       this.initPinch();
     }
@@ -104,6 +113,11 @@ export class PointerController {
       return;
     }
     const prev = this.pointers.get(e.pointerId)!;
+    if (this.tapStart) {
+      // Bis zur Schwelle steht die Ansicht still, danach holt sie den Weg nach.
+      if (Math.hypot(p.x - this.tapStart.x, p.y - this.tapStart.y) <= (e.pointerType === 'mouse' ? TAP_SLOP.mouse : TAP_SLOP.touch)) return;
+      this.tapStart = null;
+    }
     this.pointers.set(e.pointerId, p);
     if (this.mode === 'tool' && e.pointerId === this.toolPointer) {
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
@@ -133,6 +147,8 @@ export class PointerController {
       this.tool.end(this.cellAt(p));
       this.toolPointer = -1;
     }
+    if (this.tapStart && e.type === 'pointerup') this.tool.tap(this.cellAt(this.tapStart));
+    this.tapStart = null;
     if (this.pointers.size === 0) this.mode = 'idle';
     else if (this.mode === 'pinch' && this.pointers.size === 1) this.mode = 'blocked';
     else if (this.mode === 'pinch') this.initPinch();

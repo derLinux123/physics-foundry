@@ -5,7 +5,7 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 
 > **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
 
-## Stand: M5 – Fluidnetz und Technik-Ebenen (zur Abnahme)
+## Stand: M5 – Fluidnetz und Technik-Ebenen (abgenommen)
 
 | Bereich | Stand |
 |---|---|
@@ -14,7 +14,7 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 | M2 Thermodynamik | ✅ abgenommen: Wärmeleitung, Phasenwechsel mit latenter Wärme (Eis/Wasser/Dampf, Stein/Lava), thermische Verbrennung, Heizen/Kühlen, Temperaturansicht, Energie- und Massenbilanz |
 | M3 Elektrik DC | ✅ abgenommen: Leitungen, Netzteil, Batterie, Lasten, Schalter, Sicherung, Messgeräte, Masse; Knotenanalyse; Verlustwärme ins Wärmefeld |
 | M4 Mechanik | ✅ abgenommen: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Last; mit der Elektrik gekoppelt |
-| M5 Fluidnetz | ✅ Rohre mit Druck und Durchfluss, Pumpe, Ventile, Druckbehälter, Messgerät; Leitungen, Wellen, Rohre und Bauteile liegen in eigenen Ebenen hinter dem Material |
+| M5 Fluidnetz | ✅ abgenommen: Rohre mit Druck und Durchfluss, Pumpe, Ventile, Druckbehälter, Messgerät; Leitungen, Wellen, Rohre und Bauteile liegen in eigenen Ebenen hinter dem Material |
 | M6–M9 | ⏳ nicht begonnen (integrierte Anlagen, Automation …) |
 
 Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
@@ -43,6 +43,7 @@ Für die Installation auf dem iPhone muss der Build über **HTTPS** ausgeliefert
 |---|---|---|
 | Zeichnen/Werkzeug | ein Finger | linke Taste |
 | Verschieben | zwei Finger oder Hand-Werkzeug | rechte/mittlere Taste ziehen |
+| Bauteil, Leitung, Welle, Rohr öffnen | Hand-Werkzeug, antippen | Hand-Werkzeug, klicken |
 | Zoomen | zwei Finger spreizen | Mausrad |
 | Start/Pause | ⏯ | Leertaste |
 | Einzelschritt | ⏭ | `.` |

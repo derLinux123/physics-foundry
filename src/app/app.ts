@@ -9,7 +9,6 @@ import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
 import type { LayerId } from '../engine/core/commands';
 import { tankEnergy } from '../engine/fluid/network';
 import { formatFlow, formatPressure } from '../render/format';
-import type { Material } from '../engine/materials/types';
 import { SaveError, deserializeWorld, serializeWorldToString } from '../engine/serialization/save';
 import { Camera } from '../input/camera';
 import { PointerController, type CellPoint } from '../input/pointer';
@@ -47,15 +46,17 @@ interface Snap {
   kind: PortKind | null;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  granular: 'Granulate',
-  liquid: 'Flüssigkeiten',
-  gas: 'Gase',
-  solid: 'Feststoffe',
-  electric: 'Elektrik',
-  mechanic: 'Mechanik',
-  fluid: 'Rohre',
-};
+type PaletteTab = 'material' | 'electric' | 'mechanic' | 'fluid';
+
+/** Reiter der Palette mit den Kategorien, die sie zeigen. */
+const PALETTE_TABS: readonly { id: PaletteTab; label: string; categories: readonly string[] }[] = [
+  { id: 'material', label: 'Material', categories: ['granular', 'liquid', 'gas', 'solid'] },
+  { id: 'electric', label: 'Elektrik', categories: ['electric'] },
+  { id: 'mechanic', label: 'Mechanik', categories: ['mechanic'] },
+  { id: 'fluid', label: 'Rohre', categories: ['fluid'] },
+];
+
+const tabOf = (category: string): PaletteTab => PALETTE_TABS.find((t) => t.categories.includes(category))?.id ?? 'material';
 
 const VIEW_LABELS: Record<ViewMode, string> = {
   material: 'Ansicht: Material',
@@ -98,6 +99,7 @@ interface Settings {
   filled: boolean;
   speedIndex: number;
   paletteOpen: boolean;
+  paletteTab: PaletteTab;
   viewMode: ViewMode;
   /** Gewähltes Bauteil für das Bauteil-Werkzeug. */
   component: string;
@@ -112,7 +114,7 @@ interface Settings {
   surfaceCooling: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, eraseTech: false, surfaceCooling: true };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, paletteTab: 'material', viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, eraseTech: false, surfaceCooling: true };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -140,6 +142,8 @@ export class App {
   private inspected: CellPoint | null = null;
   /** Geöffnetes Bauteil im Inspektor (folgt dem Bauteil beim Verschieben). */
   private inspectedComp: number | null = null;
+  /** Inspektor zeigt zuerst die Technik der Zelle (mit der Hand angetippt). */
+  private inspectTech = false;
   private wireDrag: { raw: CellPoint; start: Snap; end: Snap; horizontal: boolean | null; moved: boolean; kind: PortKind } | null = null;
   private moveDrag: { id: number; start: CellPoint; grabX: number; grabY: number; moved: boolean; x: number; y: number } | null = null;
   /** Aufgebautes Inspektor-Gerüst (Bauteil-ID), damit Eingabefelder beim Aktualisieren erhalten bleiben. */
@@ -192,6 +196,7 @@ export class App {
       cancel: () => this.toolCancel(),
       hover: (c) => this.toolHover(c),
       isHandTool: () => this.settings.tool === 'hand',
+      tap: (c) => this.handTap(c),
       onCameraChange: () => undefined,
     });
     this.bindKeyboard();
@@ -241,6 +246,8 @@ export class App {
     if (preview.kind === 'none' && this.hoverCell && this.settings.tool === 'place') preview = this.componentPreview(this.hoverCell);
     if (preview.kind === 'none' && this.hoverCell && this.settings.tool === 'wire' && this.settings.wireErase) preview = this.segmentPreview(this.hoverCell);
     if (preview.kind === 'none' && this.inspected && this.inspectedComp === null) preview = { kind: 'marker', x: this.inspected.x, y: this.inspected.y };
+    const selected = this.inspectedComp !== null ? this.sim.component(this.inspectedComp) : undefined;
+    if (preview.kind === 'none' && selected) preview = { kind: 'selection', cells: footprint(this.sim.catalog.def(selected.key), selected) };
     this.renderer.render(this.sim, this.camera, preview);
     while (this.sim.notices.length > 0) this.toast(this.sim.notices.shift()!, true);
     const now = performance.now();
@@ -654,6 +661,19 @@ export class App {
     this.inspected = { x: comp.x, y: comp.y };
     this.inspectedComp = id;
     this.renderInspector();
+    this.uncover(comp);
+  }
+
+  /** Schwebt der Inspektor über dem geöffneten Bauteil, rückt die Ansicht zur Seite. */
+  private uncover(comp: ComponentInstance): void {
+    const box = $(this.root, '.inspector').getBoundingClientRect();
+    const st = this.stage.getBoundingClientRect();
+    if (box.top >= st.bottom - 1) return; // Blatt unter der Welt: observeSize hält das Bauteil sichtbar
+    const s = this.camera.worldToScreen(comp.x + 0.5, comp.y + 0.5);
+    const margin = 2 * this.camera.zoom + 8;
+    const x = st.left + s.x;
+    const y = st.top + s.y;
+    if (x - margin < box.right && x + margin > box.left && y - margin < box.bottom && y + margin > box.top) this.camera.pan(box.right + margin - x, 0);
   }
 
   private toolCancel(): void {
@@ -698,6 +718,7 @@ export class App {
 
   private toolHover(c: CellPoint | null): void {
     this.hoverCell = c;
+    this.canvas.classList.toggle('pointing', c !== null && this.settings.tool === 'hand' && this.techNear(c) !== null);
   }
 
   private updateShapePreview(c: CellPoint): void {
@@ -709,7 +730,49 @@ export class App {
     else if (s.tool === 'circle') this.preview = { kind: 'circle', cx: a.x, cy: a.y, r: Math.hypot(c.x - a.x, c.y - a.y), diameter: s.size, filled: s.filled };
   }
 
+  /** Bauteil oder Leitung, Welle, Rohr unter dem Finger; genaue Treffer gehen vor, Bauteile vor Leitungen. */
+  private techNear(c: CellPoint): { comp: ComponentInstance } | { cell: CellPoint } | null {
+    const line = (x: number, y: number): boolean => this.isLine('el', x, y) || this.isLine('mech', x, y) || this.isLine('fluid', x, y);
+    const exact = this.componentAt(c);
+    if (exact) return { comp: exact };
+    if (line(c.x, c.y)) return { cell: c };
+    const comp = this.componentNear(c);
+    if (comp) return { comp };
+    const r = Math.min(3, Math.max(0, Math.round(8 / this.camera.zoom)));
+    let best: CellPoint | null = null;
+    let bestD = Infinity;
+    for (let y = c.y - r; y <= c.y + r; y++) {
+      for (let x = c.x - r; x <= c.x + r; x++) {
+        const d = Math.hypot(x - c.x, y - c.y);
+        if (d < bestD && line(x, y)) {
+          best = { x, y };
+          bestD = d;
+        }
+      }
+    }
+    return best ? { cell: best } : null;
+  }
+
+  /** Antippen mit der Hand: Technik öffnen, freie Fläche schließt den Inspektor. */
+  private handTap(c: CellPoint): void {
+    const hit = this.techNear(c);
+    if (!hit) this.closeInspector();
+    else if ('comp' in hit) this.inspectComponent(hit.comp.id);
+    else {
+      this.inspect(hit.cell);
+      this.inspectTech = true;
+      this.renderInspector();
+    }
+  }
+
+  private closeInspector(): void {
+    this.inspected = null;
+    this.inspectedComp = null;
+    this.renderInspector();
+  }
+
   private inspect(c: CellPoint): void {
+    this.inspectTech = false;
     this.inspected = this.sim.grid.inBounds(c.x, c.y) ? c : null;
     this.inspectedComp = this.inspected ? (this.componentAt(c)?.id ?? null) : null;
     this.renderInspector();
@@ -730,27 +793,25 @@ export class App {
   }
 
   private buildPalette(): void {
-    const pal = $(this.root, '.swatches');
-    const groups = new Map<string, Material[]>();
-    for (const m of this.registry.materials) {
-      if (!(m.category in CATEGORY_LABELS)) continue;
-      const list = groups.get(m.category) ?? [];
-      list.push(m);
-      groups.set(m.category, list);
-    }
+    const pal = $(this.root, '.palette');
+    $(this.root, '.tabs').addEventListener('click', (e) => {
+      const tab = PALETTE_TABS.find((t) => t.id === (e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab);
+      if (tab) this.togglePalette(tab.id);
+    });
     let html = '';
-    for (const [cat, list] of groups) {
-      html += `<div class="group" role="group" aria-label="${esc(CATEGORY_LABELS[cat]!)}"><div class="group-label">${esc(CATEGORY_LABELS[cat]!)}</div><div class="group-items">`;
-      for (const m of list) {
-        html += `<button class="swatch" data-material="${m.key}" title="${esc(m.name)}: ${esc(m.description)}"><i style="background:rgb(${m.color.join(',')})"></i><span>${esc(m.name)}</span></button>`;
-      }
-      if (cat === 'electric' || cat === 'mechanic' || cat === 'fluid') {
+    for (const { id, label, categories } of PALETTE_TABS) {
+      html += `<div class="swatches" data-panel="${id}" role="group" aria-label="${esc(label)}">`;
+      for (const cat of categories) {
+        for (const m of this.registry.materials) {
+          if (m.category !== cat) continue;
+          html += `<button class="swatch" data-material="${m.key}" title="${esc(m.name)}: ${esc(m.description)}"><i style="background:rgb(${m.color.join(',')})"></i><span>${esc(tileLabel(m.name))}</span></button>`;
+        }
         for (const d of this.sim.catalog.list) {
           if (d.category !== cat) continue;
-          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym${d.length === 1 ? ' short' : ''}" style="${symBg(d.color)}">${symbolSvg(d.model, d.length, { closed: true, letter: d.symbol })}</i><span>${esc(d.name)}</span></button>`;
+          html += `<button class="swatch component" data-component="${d.key}" title="${esc(d.name)}: ${esc(d.description)}"><i class="sym${d.length === 1 ? ' short' : ''}" style="${symBg(d.color)}">${symbolSvg(d.model, d.length, { closed: true, letter: d.symbol })}</i><span>${esc(tileLabel(d.name))}</span></button>`;
         }
       }
-      html += '</div></div>';
+      html += '</div>';
     }
     pal.innerHTML = html;
     pal.addEventListener('click', (e) => {
@@ -773,6 +834,17 @@ export class App {
         this.applySettingsToUi();
       } else if (t === 'eraser' || t === 'pipette' || t === 'hand' || t === 'heat' || t === 'cool' || t === 'place' || t === 'wire') this.selectTool(this.lastPaintTool);
     });
+  }
+
+  /** Reiter wählen; der sichtbare Reiter klappt die Palette zu. */
+  private togglePalette(tab: PaletteTab): void {
+    const s = this.settings;
+    const visible = $(this.root, '.palette').clientHeight > 0;
+    // Auf Telefonen liegt der Inspektor an der Stelle der Palette.
+    if (!visible && s.paletteOpen) this.closeInspector();
+    s.paletteOpen = !(visible && tab === s.paletteTab);
+    s.paletteTab = tab;
+    this.applySettingsToUi();
   }
 
   private bindTopbar(): void {
@@ -799,10 +871,7 @@ export class App {
       this.applySettingsToUi();
     });
     $(this.root, '#btn-menu').addEventListener('click', () => this.openMenu());
-    $(this.root, '#btn-palette').addEventListener('click', () => {
-      this.settings.paletteOpen = !this.settings.paletteOpen;
-      this.applySettingsToUi();
-    });
+    $(this.root, '#btn-palette').addEventListener('click', () => this.togglePalette(this.settings.paletteTab));
     const size = $<HTMLInputElement>(this.root, '#brush-size');
     size.addEventListener('input', () => {
       this.settings.size = Number(size.value);
@@ -812,11 +881,7 @@ export class App {
       this.settings.filled = !this.settings.filled;
       this.applySettingsToUi();
     });
-    $(this.root, '#inspector-close').addEventListener('click', () => {
-      this.inspected = null;
-      this.inspectedComp = null;
-      this.renderInspector();
-    });
+    $(this.root, '#inspector-close').addEventListener('click', () => this.closeInspector());
   }
 
   private bindMenus(): void {
@@ -959,6 +1024,7 @@ export class App {
   private selectMaterial(key: string): void {
     if (!this.registry.has(key)) return;
     this.settings.material = key;
+    this.settings.paletteTab = tabOf(this.registry.get(this.registry.id(key)).category);
     this.applySettingsToUi();
   }
 
@@ -1160,6 +1226,14 @@ export class App {
     $(this.root, '#btn-speed').textContent = `${formatSpeed(SPEEDS[s.speedIndex] ?? 1)}×`;
     this.root.classList.toggle('palette-closed', !s.paletteOpen);
     $(this.root, '#btn-palette').setAttribute('aria-pressed', String(s.paletteOpen));
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-tab]')) {
+      const on = b.dataset.tab === s.paletteTab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    for (const p of this.root.querySelectorAll<HTMLElement>('[data-panel]')) p.classList.toggle('current', p.dataset.panel === s.paletteTab);
+    this.canvas.classList.toggle('hand', s.tool === 'hand');
+    this.root.classList.toggle('hand-tool', s.tool === 'hand');
     $(this.root, '.hint').textContent = s.tool === 'wire' && s.wireErase ? 'Tippen auf Leitung, Welle oder Rohr entfernt das Segment bis zur nächsten Abzweigung' : s.tool === 'eraser' ? (s.eraseTech ? 'Entfernt Leitungen, Wellen, Rohre und berührte Bauteile; Material davor bleibt' : 'Ersetzt Material durch Luft; Technik dahinter bleibt') : info.hint;
     this.renderer.viewMode = s.viewMode;
     const view = $(this.root, '#btn-view');
@@ -1214,6 +1288,7 @@ export class App {
   private renderInspector(): void {
     const box = $(this.root, '.inspector');
     const c = this.inspected;
+    this.root.classList.toggle('inspecting', c !== null && (this.inspectedComp === null || this.sim.component(this.inspectedComp) !== undefined));
     if (!c) {
       box.hidden = true;
       this.inspectorKey = '';
@@ -1239,7 +1314,8 @@ export class App {
     const m = this.registry.get(g.material[i]!);
     const burning = (g.flags[i]! & FLAG_BURNING) !== 0;
     box.hidden = false;
-    $(box, '.inspector-body').innerHTML = `
+    const tech = this.techBehind(i);
+    const front = `
       <div class="insp-title"><i style="background:rgb(${m.color.join(',')})"></i><strong>${esc(m.name)}</strong></div>
       <dl>
         <dt>Zelle</dt><dd>x ${c.x}, y ${c.y}</dd>
@@ -1251,8 +1327,8 @@ export class App {
         <dt>c · λ</dt><dd>${formatNumber(m.heatCapacity)} J/(kg·K) · ${formatNumber(m.thermalConductivity)} W/(m·K) <span class="tag">Modellwert</span></dd>
         ${m.combustion ? `<dt>Zustand</dt><dd>${burning ? `brennt · noch ${g.aux[i]} Ticks` : `brennbar ab ${formatNumber(round1(kelvinToCelsius(m.combustion.ignitionTemperatureK)))} °C mit Sauerstoff`}</dd>` : ''}
       </dl>
-      <p>${esc(m.description)}</p>
-      ${this.techBehind(i)}`;
+      <p>${esc(m.description)}</p>`;
+    $(box, '.inspector-body').innerHTML = this.inspectTech && tech ? `${tech}<p>Davor: ${esc(m.name)}, ${formatNumber(round1(kelvinToCelsius(g.temperature[i]!)))} °C</p>` : front + tech;
   }
 
   /** Technik hinter einer Zelle: Leitung, Welle oder Rohr mit Messwerten. */
@@ -1264,6 +1340,13 @@ export class App {
       if (g.mass[i] === 0) continue;
       const m = this.registry.get(g.material[i]!);
       let rows = `<dt>Temperatur</dt><dd>${temp(g)}</dd>`;
+      if (g === el && el.comp[i] === 0 && this.registry.conductor[m.id] === 1) {
+        const net = this.sim.electric;
+        const n = net.cellNode[i]!;
+        rows += `<dt>Potential</dt><dd>${n >= 0 && net.nodeRef[n] === 1 && net.nodeValid[n] === 1 ? `${si(net.nodeV[n]!)} V gegen Masse` : '— (keine Masse)'}</dd>`;
+        const amps = this.wireCurrent(i);
+        rows += `<dt>Strom</dt><dd>${Number.isFinite(amps) ? `${si(amps)} A` : '— (nicht eindeutig)'}</dd>`;
+      }
       if (this.registry.shaft[m.id] === 1) rows += `<dt>Drehzahl</dt><dd>${formatNumber(round1(this.sim.shaftOmega[i]! / RPM))} U/min</dd>`;
       if (this.registry.pipe[m.id] === 1) {
         const n = fluid.cellNode[i]!;
@@ -1273,9 +1356,32 @@ export class App {
         rows += `<dt>Durchfluss</dt><dd>${formatFlow(fluid.throughput(i))}</dd>`;
         if (open) rows += `<dt>Rohrende</dt><dd>${open === 1 ? 'offen' : 'durch Material davor verschlossen'}</dd>`;
       }
-      html += `<div class="insp-title"><i style="background:rgb(${m.color.join(',')})"></i><strong>Dahinter: ${esc(m.name)}</strong></div><dl>${rows}</dl>`;
+      html += `<div class="insp-title"><i style="background:rgb(${m.color.join(',')})"></i><strong>${this.inspectTech ? '' : 'Dahinter: '}${esc(m.name)}</strong></div><dl>${rows}</dl>`;
     }
     return html;
+  }
+
+  /** Strom durch eine Leitungszelle in A; NaN, wo er sich nicht eindeutig angeben lässt. */
+  private wireCurrent(i: number): number {
+    const f = this.renderer.wireFlows(this.sim);
+    const { width: W, size } = this.sim.grid;
+    const x = i % W;
+    const y = Math.floor(i / W);
+    let inflow = 0;
+    let outflow = 0;
+    let edges = 0;
+    const add = (q: number, nx: number, ny: number): void => {
+      if (!this.isLine('el', nx, ny)) return;
+      edges++;
+      if (q > 0) outflow += q;
+      else inflow -= q;
+    };
+    if (x + 1 < W) add(f.right[i]!, x + 1, y);
+    if (x > 0) add(-f.right[i - 1]!, x - 1, y);
+    if (i + W < size) add(f.down[i]!, x, y + 1);
+    if (y > 0) add(-f.down[i - W]!, x, y - 1);
+    // Was nicht über Nachbarzellen fließt, geht in Bauteilanschlüsse; der größere Teil ist der Gesamtstrom.
+    return edges === 0 ? NaN : Math.max(inflow, outflow);
   }
 
   private renderComponentInspector(comp: ComponentInstance): void {
@@ -1549,6 +1655,12 @@ export class App {
 }
 
 /** Dunkler, eingefärbter Hintergrund für Schaltzeichen-Kacheln. */
+/** Kachelbeschriftung: kurze Form und Trennstellen (weiche Trennstriche) für schmale Kacheln. */
+function tileLabel(name: string): string {
+  if (name === 'Druck-/Durchflussmesser') return 'Messgerät';
+  return name.replace(/(Isolier|Ampere|Heiz|Schwung|Arbeits|Wider|Rückschlag|Überdruck|Druck)(?=[a-zäöü])/, '$1\u00ad');
+}
+
 function symBg(c: readonly [number, number, number]): string {
   return `background:rgb(${(c[0] * 0.45 + 14) | 0},${(c[1] * 0.45 + 16) | 0},${(c[2] * 0.45 + 20) | 0});border-color:rgb(${c[0] + 60},${c[1] + 60},${c[2] + 60})`;
 }
@@ -1565,7 +1677,8 @@ function formatNumber(v: number): string {
 function si(v: number): string {
   if (!Number.isFinite(v)) return '—';
   const a = Math.abs(v);
-  if (a !== 0 && (a < 1e-3 || a >= 1e6)) return v.toExponential(2).replace('.', ',');
+  if (a === 0) return '0';
+  if ( (a < 1e-3 || a >= 1e6)) return v.toExponential(2).replace('.', ',');
   const d = a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3;
   return v.toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: d });
 }
@@ -1615,6 +1728,7 @@ function loadSettings(): Settings {
       filled: p.filled === true,
       speedIndex: typeof p.speedIndex === 'number' && p.speedIndex >= 0 && p.speedIndex < SPEEDS.length ? p.speedIndex : DEFAULT_SETTINGS.speedIndex,
       paletteOpen: p.paletteOpen !== false,
+      paletteTab: PALETTE_TABS.find((t) => t.id === p.paletteTab)?.id ?? 'material',
       viewMode: p.viewMode === 'temperature' || p.viewMode === 'electric' || p.viewMode === 'mechanic' || p.viewMode === 'fluid' ? p.viewMode : 'material',
       component: typeof p.component === 'string' && getDefaultCatalogSafe().has(p.component) ? p.component : DEFAULT_SETTINGS.component,
       rot: p.rot === 1 || p.rot === 2 || p.rot === 3 ? p.rot : 0,
@@ -1693,9 +1807,10 @@ function layoutHtml(): string {
       <button id="btn-wire-erase" class="chip" hidden aria-pressed="false" title="Leitungs-, Wellen- oder Rohrsegment entfernen">${icon('cut')}<span>Entfernen</span></button>
       <button id="btn-erase-tech" class="chip" hidden aria-pressed="false" title="Umschalten: Material im Vordergrund oder Technik dahinter radieren">${icon('layers')}<span>Material</span></button>
       <span class="hint"></span>
-      <button id="btn-palette" class="chip" aria-pressed="true" title="Materialpalette ein-/ausklappen"><span id="current-material"></span>${icon('palette')}</button>
+      <span id="current-material"></span>
     </div>
-    <div class="palette"><div class="swatches"></div></div>
+    <div class="tabs" role="group" aria-label="Palette">${PALETTE_TABS.map((t) => `<button class="tab" data-tab="${t.id}" aria-pressed="false">${t.label}</button>`).join('')}<button id="btn-palette" class="tab" aria-pressed="true" title="Palette ein-/ausklappen" aria-label="Palette ein-/ausklappen">${icon('chevron')}</button></div>
+    <div class="palette"></div>
   </footer>
 
   <section id="sheet-menu" class="sheet" hidden aria-label="Weltmenü">
