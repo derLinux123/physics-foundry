@@ -2,11 +2,12 @@ import { PUMP_RATED_RPM } from '../../content/components';
 import { MODEL } from '../core/units';
 import type { ComponentCatalog, ElectricNetwork, PumpCoupling } from '../electric/network';
 import { ports, type ComponentDefinition, type ComponentInstance, type FluidResult, type Parcel } from '../electric/types';
+import { LEAK_AIR, type Room, type Rooms } from '../grid/rooms';
 import type { WorldGrid } from '../grid/world';
 import { FLAG_BURNING } from '../grid/world';
-import { PHASE_GAS, PHASE_GRANULAR, PHASE_LIQUID, PHASE_SOLID, type MaterialRegistry } from '../materials/registry';
+import { BOIL_GAS, BOIL_LIQUID, PHASE_GAS, PHASE_GRANULAR, PHASE_LIQUID, PHASE_SOLID, type MaterialRegistry } from '../materials/registry';
 import type { MaterialLedger } from '../telemetry/ledger';
-import { addEnergy, cellEnergy, type ConversionTally } from '../thermal/energy';
+import { addEnergy, boilingPoint, cellEnergy, vaporFraction, vaporPressure, type ConversionTally } from '../thermal/energy';
 import { SparseSolver } from './sparse';
 
 /** Zellvolumen in m³: Fluss 1 Zelle/Tick = VC / dt. */
@@ -19,6 +20,8 @@ const MAX_BUBBLE = 3;
 /** Umkreis (Zellen), in dem ausströmender Stoff zuerst nach freiem Platz sucht. */
 const NEAR_CELLS = 24;
 const MAX_ITERATIONS = 40;
+/** Kleinster absoluter Druck, bis zu dem Pumpen saugen und Turbinen entspannen (Pa). */
+const MIN_SUCTION = 0.05 * PA;
 
 const enum K {
   Pipe,
@@ -27,6 +30,8 @@ const enum K {
   Check,
   Relief,
   Tank,
+  Turbine,
+  Exchanger,
 }
 
 interface Edge {
@@ -65,6 +70,8 @@ export interface FluidWorld {
   mech: WorldGrid;
   content: WorldGrid;
   reg: MaterialRegistry;
+  /** Geschlossene Räume des Vordergrunds mit ihrem Druck. */
+  rooms: Rooms;
   /** Aktueller Tick (wechselt die Seite, zu der Inhalt zuerst ausweicht). */
   tick: number;
 }
@@ -94,6 +101,13 @@ export class FluidNetwork {
   readonly flowDown: Float64Array;
   readonly flowOpen: Float64Array;
   readonly results = new Map<number, FluidResult>();
+  /** Wärmetauscher: im letzten Tick von Kreis 1 bzw. 2 ans Gehäuse abgegebene Leistung (W). */
+  readonly exchanged = new Map<number, [number, number]>();
+  /**
+   * Turbinen: Wellenleistung gemittelt über einige Sekunden (W), nur für die Anzeige. Dampf und
+   * Restluft strömen paketweise, der Momentanwert springt deshalb.
+   */
+  readonly turbineMean = new Map<number, number>();
   /** Zellen mit Öffnung: 1 = offen, 2 = durch Feststoff oder Granulat verschlossen. */
   readonly openState: Uint8Array;
   pipeCount = 0;
@@ -102,6 +116,8 @@ export class FluidNetwork {
   unsettled = 0;
   /** Pumpenleistung und Wärme der letzten Lösung (W). */
   pumpW = 0;
+  /** Von Turbinen an Wellen abgegebene Leistung (W). */
+  turbineW = 0;
   lossW = 0;
   headW = 0;
 
@@ -134,6 +150,11 @@ export class FluidNetwork {
   private pTank = new Float64Array(0);
   private p0: Float64Array = new Float64Array(0);
   private pumps: { edge: number; comp: ComponentInstance; D: number; p: Float64Array }[] = [];
+  /** T0: Moment im Stillstand (N·m), w0: Leerlaufdrehzahl (rad/s), gas: Zelle, deren Inhalt die Arbeit leistet (−1 = Flüssigkeit). */
+  private turbines: { edge: number; comp: ComponentInstance; T0: number; w0: number; gas: number; W: number }[] = [];
+  /** Raum vor jeder Öffnung (null = Umgebung) und dessen Überdruck. */
+  private openRoom: (Room | null)[] = [];
+  private openRoomP = new Float64Array(0);
   private readonly stamp: Uint32Array;
   private stampNo = 0;
   private readonly from: Int32Array;
@@ -204,6 +225,10 @@ export class FluidNetwork {
         this.link(K.Tank, a, t, -1, 0, c, 0, degree);
         this.link(K.Tank, t, b, -1, 0, c, 1, degree);
       } else this.link(kind, a, b, -1, 0, c, 0, degree);
+      if (kind === K.Exchanger) {
+        const [, , pc, pd] = ports(def, c);
+        this.link(kind, nodeOfPort(pc!.cell, pc!.outward[0]!), nodeOfPort(pd!.cell, pd!.outward[0]!), -1, 0, c, 1, degree);
+      }
     }
     this.n = this.nodeCell.length;
     for (let k = 0; k < this.pipeCount; k++) if (degree[k]! <= 1) this.openings.push({ node: k, cell: this.nodeCell[k]! });
@@ -233,7 +258,10 @@ export class FluidNetwork {
     this.gTank = new Float64Array(this.tanks.length);
     this.pTank = new Float64Array(this.tanks.length);
     this.nodeP = new Float64Array(this.n).fill(NaN);
+    this.openRoom = this.openings.map(() => null);
+    this.openRoomP = new Float64Array(this.openings.length);
     this.pumps = [];
+    this.turbines = [];
     this.results.clear();
     if (state) this.importState(state);
     this.dirty = false;
@@ -334,6 +362,7 @@ export class FluidNetwork {
    */
   prepare(w: FluidWorld, el: ElectricNetwork, dt: number): PumpCoupling | null {
     this.pumps = [];
+    this.turbines = [];
     if (!this.solver) return null;
     const { reg, content, front } = w;
     const n = this.n;
@@ -342,8 +371,11 @@ export class FluidNetwork {
     const rho = new Float64Array(n).fill(NaN);
     const visc = new Float64Array(n).fill(1);
     const clogged = new Uint8Array(n);
+    /** Rohrzelle, deren Inhalt an einem Knoten ansteht. */
+    const cellAt = new Int32Array(n).fill(-1);
     for (let k = 0; k < this.pipeCount; k++) {
       const m = content.material[this.nodeCell[k]!]!;
+      cellAt[k] = this.nodeCell[k]!;
       rho[k] = reg.density[m]!;
       visc[k] = reg.relViscosity[m]!;
       // Gefrorener oder erstarrter Inhalt verstopft das Rohr.
@@ -356,7 +388,7 @@ export class FluidNetwork {
         visc[t.node] = reg.relViscosity[t.comp.parcels[p]!.material]!;
       }
     }
-    this.spreadToVirtual(rho, visc);
+    this.spreadToVirtual(rho, visc, cellAt);
     // Kanten: Widerstand und Höhendruck
     const r0 = new Float64Array(E);
     const diode = new Uint8Array(E); // 1 = nur a → b
@@ -382,6 +414,11 @@ export class FluidNetwork {
           diode[k] = 1;
           crack[k] = p.setPressure! * 1e3;
         } else if (e.kind === K.Tank) r /= 2;
+        else if (e.kind === K.Turbine) {
+          // Düse: Durchfluss proportional zum Druckgefälle, skaliert mit dem anströmenden Stoff
+          const up = cellAt[this.qLast[k]! < 0 ? e.b : e.a]!;
+          r = 1 / ((p.nozzle! / 6e4 / 1e5) * nozzleFactor(content, reg, up));
+        }
       }
       if (clogged[e.a] === 1 || clogged[e.b] === 1) r = Infinity;
       r0[k] = r;
@@ -390,13 +427,29 @@ export class FluidNetwork {
     const canOut = new Uint8Array(O);
     const openR = new Float64Array(O);
     const openOn = new Uint8Array(O).fill(1);
+    const roomR = new Float64Array(O);
+    const share = new Map<Room, number>();
+    this.openings.forEach((o, k) => {
+      const ph = reg.phase[front.material[o.cell]!]!;
+      const r = ph === PHASE_SOLID || ph === PHASE_GRANULAR ? null : w.rooms.at(o.cell);
+      this.openRoom[k] = r;
+      this.openRoomP[k] = r ? r.p : 0;
+      if (r) share.set(r, (share.get(r) ?? 0) + 1);
+    });
     this.openings.forEach((o, k) => {
       const ph = reg.phase[front.material[o.cell]!]!;
       const shut = ph === PHASE_SOLID || ph === PHASE_GRANULAR;
+      const room = this.openRoom[k]!;
       this.openState[o.cell] = shut ? 2 : 1;
       openR[k] = shut || clogged[o.node] === 1 ? Infinity : (MODEL.pipeResistance * visc[o.node]!) / 2;
-      this.pExt[k] = shut ? 0 : columnPressure(front, reg, o.cell);
-      canOut[k] = shut ? 0 : this.findAir(front, reg, o.cell, w.tick) >= 0 ? 1 : 0;
+      this.pExt[k] = shut ? 0 : columnPressure(front, reg, o.cell) + this.openRoomP[k]!;
+      canOut[k] = shut || (room && room.air < 2) ? 0 : this.findAir(front, reg, o.cell, w.tick) >= 0 ? 1 : 0;
+      if (room) {
+        // Der Raumdruck ändert sich durch die Strömung selbst: als Federkennlinie implizit berücksichtigen
+        const steam = reg.boil[front.material[o.cell]!] === BOIL_GAS || reg.boil[content.material[o.cell]!] === BOIL_GAS || room.steamP > 0.5 * (PA + room.p);
+        const perCell = Math.max(PA + room.p, steam ? 25 * PA : PA);
+        roomR[k] = (perCell * share.get(room)! * dt) / (VC * Math.max(1, room.gas));
+      }
     });
     // Druckbehälter: linearisierte Federkennlinie des Gaspolsters
     const tankOn = new Uint8Array(this.tanks.length).fill(1);
@@ -434,10 +487,11 @@ export class FluidNetwork {
       return b;
     };
     const assemble = (): void => {
-      for (let k = 0; k < E; k++) g[k] = on[k] ? (this.edges[k]!.kind === K.Pump ? (r0[k] === Infinity ? 0 : 1 / r0[k]!) : turb(r0[k]!, lastQ[k]!)) : 0;
+      for (let k = 0; k < E; k++) g[k] = on[k] ? (this.edges[k]!.kind === K.Pump || this.edges[k]!.kind === K.Turbine ? (r0[k] === Infinity ? 0 : 1 / r0[k]!) : turb(r0[k]!, lastQ[k]!)) : 0;
       ref.fill(0);
       this.openings.forEach((o, k) => {
-        this.gOpen[k] = openOn[k] ? turb(openR[k]!, lastO[k]!) : 0;
+        const go = openOn[k] ? turb(openR[k]!, lastO[k]!) : 0;
+        this.gOpen[k] = go > 0 ? go / (1 + go * roomR[k]!) : 0;
         ref[o.node]! += this.gOpen[k]!;
       });
       this.tanks.forEach((t, k) => (ref[t.node]! += tankOn[k]! * this.gTank[k]!));
@@ -502,17 +556,76 @@ export class FluidNetwork {
       b[e.b]! += D[k]!;
       this.pumps.push({ edge: k, comp: e.comp!, D: D[k]!, p: this.solver.solve(b) });
     }
-    if (this.pumps.length === 0) return null;
+    this.limitSuction(omega);
+    p = this.p0.slice();
+    for (const u of this.pumps) for (let k = 0; k < n; k++) p[k]! += omega[u.edge]! * u.p[k]!;
+    // Turbinen: nutzbare Leistung aus Druckgefälle und Durchfluss zu Tickbeginn
+    this.edges.forEach((e, k) => {
+      if (e.kind !== K.Turbine) return;
+      const v = e.comp!.params;
+      const w0 = (v.runawayRpm! * Math.PI) / 30;
+      const drive = p[e.a]! - p[e.b]! + this.head[k]!;
+      const q = g[k]! * drive;
+      let P = 0;
+      let gas = -1;
+      if (q > 0 && Number.isFinite(q) && !e.comp!.broken) {
+        const up = cellAt[e.a]!;
+        if (up >= 0 && reg.phase[content.material[up]!] === PHASE_GAS) {
+          gas = up;
+          P = (q / VC) * expansionWork(content, reg, up, cellAt[e.b]!, p[e.a]!, p[e.b]!);
+        } else P = q * drive;
+      }
+      this.turbines.push({ edge: k, comp: e.comp!, T0: (4 * v.efficiency! * P) / w0, w0, gas, W: 0 });
+    });
+    const P = this.pumps.length;
+    const T = this.turbines.length;
+    if (P + T === 0) return null;
     const lift = (pp: { edge: number }, v: Float64Array): number => v[this.edges[pp.edge]!.b]! - v[this.edges[pp.edge]!.a]!;
     return {
-      comps: this.pumps.map((u) => u.comp.id),
-      a: this.pumps.map((u) => u.D * (lift(u, this.p0) - this.head[u.edge]!)),
-      B: this.pumps.map((u) => this.pumps.map((v) => u.D * lift(u, v.p))),
+      comps: [...this.pumps.map((u) => u.comp.id), ...this.turbines.map((t) => t.comp.id)],
+      a: [...this.pumps.map((u) => u.D * (lift(u, this.p0) - this.head[u.edge]!)), ...this.turbines.map((t) => -t.T0)],
+      B: [
+        ...this.pumps.map((u) => [...this.pumps.map((v) => u.D * lift(u, v.p)), ...new Array<number>(T).fill(0)]),
+        // Moment fällt linear bis zur Leerlaufdrehzahl; beste Leistung bei halber Leerlaufdrehzahl
+        ...this.turbines.map((t, i) => Array.from({ length: P + T }, (_, j) => (j === P + i ? t.T0 / t.w0 : 0))),
+      ],
     };
   }
 
+  /**
+   * Eine Pumpe kann nicht stärker saugen als bis zum Vakuum. Fiele der Druck am Saugende darunter,
+   * füllt sie sich nur teilweise (Kavitation): Fördervolumen und Moment sinken entsprechend.
+   */
+  private limitSuction(omega: Float64Array): void {
+    const min = MIN_SUCTION - PA;
+    const known = this.referenced();
+    const fill = this.pumps.map(() => 1);
+    const at = (node: number): number => this.pumps.reduce((s, u, j) => s + fill[j]! * omega[u.edge]! * u.p[node]!, this.p0[node]!);
+    let limited = false;
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = false;
+      this.pumps.forEach((u, j) => {
+        const e = this.edges[u.edge]!;
+        const node = omega[u.edge]! > 0 ? e.a : e.b;
+        const own = omega[u.edge]! * u.p[node]!;
+        if (known[node] === 0 || !(own < 0)) return;
+        const next = Math.max(0, Math.min(1, fill[j]! + (min - at(node)) / own));
+        if (Math.abs(next - fill[j]!) < 1e-6) return;
+        fill[j] = next;
+        changed = true;
+        limited = true;
+      });
+      if (!changed) break;
+    }
+    if (!limited) return;
+    this.pumps.forEach((u, j) => {
+      u.D *= fill[j]!;
+      for (let k = 0; k < this.n; k++) u.p[k]! *= fill[j]!;
+    });
+  }
+
   /** Dichte und Zähigkeit volumenloser Knoten vom nächsten Rohr übernehmen. */
-  private spreadToVirtual(rho: Float64Array, visc: Float64Array): void {
+  private spreadToVirtual(rho: Float64Array, visc: Float64Array, cellAt: Int32Array): void {
     const queue: number[] = [];
     for (let k = 0; k < this.n; k++) if (!Number.isNaN(rho[k]!)) queue.push(k);
     for (let h = 0; h < queue.length; h++) {
@@ -522,6 +635,7 @@ export class FluidNetwork {
         if (!Number.isNaN(rho[o]!)) continue;
         rho[o] = rho[k]!;
         visc[o] = visc[k]!;
+        cellAt[o] = cellAt[k]!;
         queue.push(o);
       }
     }
@@ -532,6 +646,7 @@ export class FluidNetwork {
   finish(el: ElectricNetwork): void {
     this.results.clear();
     this.pumpW = 0;
+    this.turbineW = 0;
     this.lossW = 0;
     this.headW = 0;
     if (!this.solver) return;
@@ -565,12 +680,21 @@ export class FluidNetwork {
       pumpW.set(u.comp.id, s * X);
       this.pumpW += s * X;
     });
+    for (const t of this.turbines) {
+      const s = el.shaftNodesOf(t.comp.id)?.[0];
+      const w = s === undefined || el.results.get(t.comp.id)?.status === 'invalid' ? 0 : el.shaftNext[s]!;
+      t.W = t.T0 * (1 - w / t.w0) * w;
+      pumpW.set(t.comp.id, -t.W);
+      this.turbineW += t.W;
+      // Flüssigkeit: Die Wellenarbeit stammt aus dem Druckverlust, der Rest wird Wärme.
+      if (t.gas < 0) loss.set(t.comp.id, (loss.get(t.comp.id) ?? 0) - t.W);
+    }
     this.edges.forEach((_, k) => (this.headW += q[k]! * this.head[k]!));
     this.openings.forEach((o, k) => {
       const d = this.pExt[k]! - p[o.node]!;
       this.qOpen[k] = this.gOpen[k]! * d;
       this.lossW += this.qOpen[k]! * d;
-      this.headW += this.qOpen[k]! * this.pExt[k]!;
+      this.headW += this.qOpen[k]! * (this.pExt[k]! - this.openRoomP[k]!); // Raumdruck: Arbeit des Gases, siehe step()
       this.flowOpen[o.cell] = this.qOpen[k]!;
     });
     this.tanks.forEach((t, k) => (this.qTank[k] = this.gTank[k]! * (p[t.node]! - this.pTank[k]!)));
@@ -586,6 +710,11 @@ export class FluidNetwork {
 
   /** Druck ist nur bestimmt, wo eine Öffnung oder ein Druckbehälter den Bezug liefert. */
   private markUndetermined(p: Float64Array): void {
+    const seen = this.referenced();
+    for (let k = 0; k < this.n; k++) if (seen[k] === 0) p[k] = NaN;
+  }
+
+  private referenced(): Uint8Array {
     const seen = new Uint8Array(this.n);
     const stack: number[] = [];
     this.openings.forEach((o, k) => this.gOpen[k]! > 0 && stack.push(o.node));
@@ -602,7 +731,7 @@ export class FluidNetwork {
         }
       }
     }
-    for (let k = 0; k < this.n; k++) if (seen[k] === 0) p[k] = NaN;
+    return seen;
   }
 
   // --- Zeitschritt -----------------------------------------------------------
@@ -614,11 +743,22 @@ export class FluidNetwork {
     let heat = 0;
     const warm = (gr: WorldGrid, i: number, j: number): void => {
       if (j === 0) return;
-      addEnergy(gr, reg, i, j, tally);
+      addEnergy(gr, reg, i, j, tally, gr === content ? this.boilingPointAt(reg, i) : undefined);
       heat += j;
     };
     // Verluste: Rohr → Inhalt, Bauteil → Gehäuse
     const housing = new Map<number, number>();
+    // Arbeit des Gases in geschlossenen Räumen (Ausschieben kühlt, Verdichten wärmt)
+    const work = new Map<Room, number>();
+    this.openings.forEach((_, k) => {
+      const r = this.openRoom[k];
+      const j = this.qOpen[k]! * this.openRoomP[k]! * dt;
+      if (r && j !== 0) work.set(r, (work.get(r) ?? 0) + j);
+    });
+    for (const t of this.turbines) this.turbineMean.set(t.comp.id, (this.turbineMean.get(t.comp.id) ?? t.W) * (1 - dt / 5) + (t.W * dt) / 5);
+    for (const [r, j] of work) heatRoomGas(w, r, -j, tally);
+    // Expandierendes Gas: Die Wellenarbeit kommt aus der Enthalpie des Pakets vor der Turbine
+    for (const t of this.turbines) if (t.gas >= 0 && t.W !== 0) addEnergy(content, reg, t.gas, -t.W * dt, tally, this.boilingPointAt(reg, t.gas));
     this.edges.forEach((e, k) => {
       if (e.comp) return;
       const j = this.g[k]! > 0 ? (this.q[k]! * this.q[k]!) / this.g[k]! * dt : 0;
@@ -644,6 +784,7 @@ export class FluidNetwork {
       const j = housing.get(c.id);
       if (j) warm(el, el.index(c.x, c.y), j);
     }
+    this.exchangeHeat(w, tally, dt);
     l.hydraulicHeat += heat;
     l.energyHead += this.headW * dt;
     this.qLast.set(this.q);
@@ -651,11 +792,48 @@ export class FluidNetwork {
     this.transport(w, l, tally);
   }
 
+  /** Siedepunkt im Rohr (K) beim örtlichen Druck der letzten Lösung. */
+  boilingPointAt(reg: MaterialRegistry, cell: number): number {
+    const k = this.cellNode[cell]!;
+    return boilingPoint(reg, k >= 0 && k < this.nodeP.length ? this.nodeP[k]! : 0);
+  }
+
+  /**
+   * Wärmetauscher: Der Inhalt der Rohrzellen an den vier Anschlüssen tauscht Wärme mit dem
+   * Gehäuse. Beide Kreise bleiben stofflich getrennt; Wärme fließt nur von warm nach kalt.
+   */
+  private exchangeHeat(w: FluidWorld, tally: ConversionTally, dt: number): void {
+    const { content, el, reg } = w;
+    for (const [id, es] of this.compEdges) {
+      if (this.edges[es[0]!]!.kind !== K.Exchanger) continue;
+      const c = this.edges[es[0]!]!.comp!;
+      const h = el.index(c.x, c.y);
+      const flows = [0, 0];
+      es.forEach((k, side) => {
+        for (const node of [this.edges[k]!.a, this.edges[k]!.b]) {
+          const i = this.nodeCell[node]!;
+          if (i < 0 || c.broken) continue;
+          const dT = content.temperature[i]! - el.temperature[h]!;
+          const ci = content.mass[i]! * reg.heatCapacity[content.material[i]!]!;
+          const cj = el.mass[h]! * reg.heatCapacity[el.material[h]!]!;
+          const cap = (0.25 * ci * cj * Math.abs(dT)) / (ci + cj);
+          const j = Math.max(-cap, Math.min(cap, c.params.transfer! * dT * dt));
+          if (j === 0) continue;
+          addEnergy(content, reg, i, -j, tally, this.boilingPointAt(reg, i));
+          addEnergy(el, reg, h, j, tally);
+          flows[side]! += j / dt;
+        }
+      });
+      this.exchanged.set(id, [flows[0]!, flows[1]!]);
+    }
+  }
+
   /** Bewegt ganze Pakete entlang der angesammelten Flüsse. */
   private transport(w: FluidWorld, l: MaterialLedger, tally: ConversionTally): void {
     let budget = MAX_PARCEL_MOVES;
     const O = this.openings.length;
     const T = this.tanks.length;
+    const spare = new Map<Room, { m: number; e: number }>();
     const tankOut = (k: number): number => {
       const es = this.compEdges.get(this.tanks[k]!.comp.id)!;
       return this.credit[es[1]!]! - this.credit[es[0]!]!;
@@ -665,19 +843,20 @@ export class FluidNetwork {
       progress = false;
       for (let k = 0; k < O && budget > 0; k++) {
         const c = this.openCredit[k]!;
-        if (Math.abs(c) >= 1 && this.moveAlong(w, l, tally, this.openings[k]!.node, c > 0 ? 1 : -1)) {
+        if (Math.abs(c) >= 1 && this.moveAlong(w, l, tally, spare, this.openings[k]!.node, c > 0 ? 1 : -1)) {
           progress = true;
           budget--;
         }
       }
       for (let k = 0; k < T && budget > 0; k++) {
         const c = tankOut(k);
-        if (Math.abs(c) >= 1 && this.moveAlong(w, l, tally, this.tanks[k]!.node, c > 0 ? 1 : -1)) {
+        if (Math.abs(c) >= 1 && this.moveAlong(w, l, tally, spare, this.tanks[k]!.node, c > 0 ? 1 : -1)) {
           progress = true;
           budget--;
         }
       }
     }
+    for (const [r, s] of spare) returnAir(w, l, r, s);
     // Reine Kreisläufe
     for (let pass = 0; pass < 64 && budget > 0; pass++) {
       let any = false;
@@ -726,7 +905,7 @@ export class FluidNetwork {
    * Verfolgt ab einer Quelle (s = 1) bzw. Senke (s = −1) den stärksten Weg bis zum anderen Ende
    * und rückt dessen Inhalt um ein Paket vor. false, wenn kein Weg offen ist.
    */
-  private moveAlong(w: FluidWorld, l: MaterialLedger, tally: ConversionTally, start: number, s: number): boolean {
+  private moveAlong(w: FluidWorld, l: MaterialLedger, tally: ConversionTally, spare: Map<Room, { m: number; e: number }>, start: number, s: number): boolean {
     const nodes = [start];
     const path: number[] = [];
     const seen = new Map<number, number>([[start, 0]]);
@@ -760,20 +939,27 @@ export class FluidNetwork {
     let target = -1;
     if (oo >= 0) {
       target = this.findAir(front, reg, this.openings[oo]!.cell, w.tick);
-      if (target < 0) return false;
+      const r = this.openRoom[oo];
+      if (target < 0 || (r && r.air < 2)) return false;
     }
     let carry: Parcel;
     if (oi >= 0) {
       const cell = this.openings[oi]!.cell;
       const ph = reg.phase[front.material[cell]!]!;
       if (ph === PHASE_SOLID || ph === PHASE_GRANULAR) return false;
-      const s0 = intakeCell(front, reg, cell);
+      const room = this.openRoom[oi]!;
+      const s0 = room ? roomIntake(w, room, intakeCell(front, reg, cell), tally) : intakeCell(front, reg, cell);
       carry = takeParcel(front, s0);
       if ((carry.flags & FLAG_BURNING) !== 0) {
         carry.flags &= ~FLAG_BURNING;
         tally.extinguished++;
       }
       setAir(front, reg, s0);
+      if (room) {
+        // Dichter Raum: Es strömt nichts nach, die übrige Luft dehnt sich aus (Rooms.step).
+        front.mass[s0] = reg.paintMass[reg.airId]! * LEAK_AIR;
+        if (carry.material !== reg.airId) room.air++;
+      }
       bookAir(l, front, reg, s0, 1);
     } else {
       const c = this.tanks[this.tankOf[inNode]!]!.comp;
@@ -785,7 +971,16 @@ export class FluidNetwork {
     if (oo >= 0) {
       const cell = this.openings[oo]!.cell;
       if (oi >= 0) target = this.findAir(front, reg, cell, w.tick); // Ansaugen kann den Weg verändert haben
-      bookAir(l, front, reg, target, -1);
+      const room = this.openRoom[oo];
+      if (room) {
+        // Dichter Raum: Verdrängte Luft bleibt darin und wird verdichtet.
+        const sp = spare.get(room) ?? { m: 0, e: 0 };
+        sp.m += front.mass[target]!;
+        sp.e += cellEnergy(front, reg, target);
+        spare.set(room, sp);
+        l.ambient[reg.airId]!--;
+        if (carry.material !== reg.airId) room.air--;
+      } else bookAir(l, front, reg, target, -1);
       // Verdrängung: Inhalt rückt entlang des Suchwegs zur Luftzelle nach
       for (let i = target; i !== cell; i = this.from[i]!) front.copyFrom(i, front, this.from[i]!);
       putParcel(front, cell, carry);
@@ -919,6 +1114,10 @@ function edgeKind(def: ComponentDefinition): K | null {
       return K.Relief;
     case 'tank':
       return K.Tank;
+    case 'turbine':
+      return K.Turbine;
+    case 'exchanger':
+      return K.Exchanger;
     default:
       return null;
   }
@@ -964,6 +1163,105 @@ function bookAir(l: MaterialLedger, g: WorldGrid, reg: MaterialRegistry, i: numb
   l.ambient[reg.airId]! += sign;
   l.massAmbientAir += sign * g.mass[i]!;
   l.energyAmbientAir += sign * cellEnergy(g, reg, i);
+}
+
+/**
+ * Durchlass einer Düse relativ zu Wasser, in Zellen: Der Massenstrom wächst mit der Wurzel der
+ * wirklichen Dichte, eine Zelle trägt die Masse m. Dampf strömt dadurch als kleiner Massenstrom,
+ * Luft als großer Volumenstrom.
+ */
+function nozzleFactor(content: WorldGrid, reg: MaterialRegistry, cell: number): number {
+  if (cell < 0) return 1;
+  const m = content.material[cell]!;
+  if (reg.phase[m] !== PHASE_GAS) return Math.sqrt(1000 / reg.density[m]!);
+  return Math.min(100, Math.max(0.005, Math.sqrt(1000 * reg.density[m]!) / (content.mass[cell]! / VC)));
+}
+
+/**
+ * Nutzbare Arbeit einer Gaszelle (J) bei verlustfreier Entspannung von Überdruck p1 auf p2:
+ * m·c·T·(1 − (p2/p1)^(R/c)). Kondensierter Anteil leistet keine Arbeit. Der Gegendruck ist nie
+ * kleiner als der Dampfdruck des Inhalts hinter der Turbine (Kondensation begrenzt das Vakuum).
+ */
+function expansionWork(content: WorldGrid, reg: MaterialRegistry, up: number, down: number, p1: number, p2: number): number {
+  const m = content.material[up]!;
+  const x = reg.boil[m] === BOIL_GAS ? vaporFraction(content, reg, up) : 1;
+  const a1 = PA + p1;
+  let a2 = Math.max(MIN_SUCTION, PA + p2);
+  if (reg.boil[m] === BOIL_GAS && down >= 0 && reg.boil[content.material[down]!] !== 0) a2 = Math.max(a2, vaporPressure(reg, content.temperature[down]!));
+  if (!(a1 > a2)) return 0;
+  const c = reg.heatCapacity[m]!;
+  return content.mass[up]! * x * c * content.temperature[up]! * (1 - (a2 / a1) ** (reg.gasConstant[m]! / c));
+}
+
+/** Verteilt Arbeit am Gas eines Raums (J, positiv = Erwärmung) auf Dampf, sonst Luft, sonst alles. */
+function heatRoomGas(w: FluidWorld, r: Room, joule: number, tally: ConversionTally): void {
+  const { front, reg } = w;
+  const pick = (test: (m: number) => boolean): number[] => r.cells.filter((i) => test(front.material[i]!));
+  let cells = pick((m) => reg.boil[m] === BOIL_GAS);
+  if (cells.length === 0) cells = pick((m) => reg.phase[m] === PHASE_GAS);
+  if (cells.length === 0) cells = pick((m) => reg.phase[m] === PHASE_LIQUID);
+  let cap = 0;
+  for (const i of cells) cap += front.mass[i]! * reg.heatCapacity[front.material[i]!]!;
+  for (const i of cells) addEnergy(front, reg, i, (joule * front.mass[i]! * reg.heatCapacity[front.material[i]!]!) / cap, tally, r.boilK, true);
+}
+
+/** Gibt verdrängte Luft an eine Luftzelle des Raums zurück (Ausgleich über alle Zellen folgt im nächsten Tick). */
+function returnAir(w: FluidWorld, l: MaterialLedger, r: Room, s: { m: number; e: number }): void {
+  const { front, reg } = w;
+  const a = reg.airId;
+  const i = r.cells.find((k) => front.material[k] === a);
+  if (i === undefined) {
+    l.massAmbientAir -= s.m;
+    l.energyAmbientAir -= s.e;
+    return;
+  }
+  const e = cellEnergy(front, reg, i) + s.e;
+  front.mass[i]! += s.m;
+  front.temperature[i] = (e / front.mass[i]! - reg.enthalpyOffset[a]!) / reg.heatCapacity[a]!;
+}
+
+/**
+ * Welche Zelle eines geschlossenen Raums durch eine Öffnung strömt. Im Gasraum liegt ein Gemisch
+ * unter einem Druck vor: Trägt der Dampf den größeren Druckanteil, strömt Dampf aus, sonst Luft.
+ */
+function roomIntake(w: FluidWorld, r: Room, near: number, tally: ConversionTally): number {
+  const { front, reg } = w;
+  if (reg.phase[front.material[near]!] !== PHASE_GAS || reg.boil[front.material[near]!] === BOIL_GAS || r.steamP < 0.5 * (PA + r.p)) return near;
+  const W = front.width;
+  let best = -1;
+  let bd = Infinity;
+  for (const i of r.cells) {
+    if (reg.boil[front.material[i]!] !== BOIL_GAS) continue;
+    const d = Math.abs((i % W) - (near % W)) + Math.abs(Math.floor(i / W) - Math.floor(near / W));
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  if (best < 0) best = gatherSteam(w, r, tally);
+  return best < 0 ? near : best;
+}
+
+/** Sammelt Dampf, der auf teilweise verdampfte Wasserzellen verteilt ist, in einer Zelle (−1: zu wenig). */
+function gatherSteam(w: FluidWorld, r: Room, tally: ConversionTally): number {
+  const { front, reg } = w;
+  let sum = 0;
+  let to = -1;
+  for (const i of r.cells) {
+    if (reg.boil[front.material[i]!] !== BOIL_LIQUID || front.latent[i]! <= 0) continue;
+    sum += vaporFraction(front, reg, i);
+    if (to < 0 || front.latent[i]! > front.latent[to]!) to = i;
+  }
+  if (sum < 1.1) return -1;
+  for (const i of r.cells) {
+    if (reg.boil[front.material[to]!] === BOIL_GAS) return to;
+    if (i === to || reg.boil[front.material[i]!] !== BOIL_LIQUID || front.latent[i]! <= 0) continue;
+    const need = (reg.upL[front.material[to]!]! * 1.2 - front.latent[to]!) * front.mass[to]!;
+    const j = Math.min(need, front.latent[i]! * front.mass[i]!);
+    front.latent[i]! -= j / front.mass[i]!;
+    addEnergy(front, reg, to, j, tally, r.boilK, true);
+  }
+  return reg.boil[front.material[to]!] === BOIL_GAS ? to : -1;
 }
 
 /** Gewicht der Flüssigkeitssäule über (und in) einer Vordergrundzelle in Pa Überdruck. */

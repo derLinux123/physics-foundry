@@ -1,4 +1,4 @@
-# Simulationsregeln (M5)
+# Simulationsregeln (M6)
 
 Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
@@ -32,7 +32,7 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 
 ## Schrittreihenfolge
 
-1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Elektrisches Netz, Wellen und Fluidnetz (gekoppelt), Rohrinhalt bewegen · 6. Wärmeleitung inkl. Phasenwechsel · 7. Bestand/Bilanz.
+1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Geschlossene Räume: Druck, Luftausgleich, Siedegleichgewicht · 6. Elektrisches Netz, Wellen und Fluidnetz (gekoppelt), Rohrinhalt bewegen · 7. Wärmeleitung inkl. Phasenwechsel · 8. Bestand/Bilanz.
 
 ## Wärme
 
@@ -99,11 +99,27 @@ Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω �
 
 **Offenes Ende.** Außendruck = ρ·g·h der Flüssigkeit in und über der Zelle (Gasblasen bis 3 Zellen werden übersprungen, unter Decken wird bis 64 Zellen seitlich gesucht). Fester oder granularer Stoff davor sperrt. Angesaugt wird die Zelle davor oder Flüssigkeit bis 2 Zellen daneben oder darüber; an ihre Stelle tritt Umgebungsluft. Ausströmender Stoff schiebt den Inhalt bis zur nächsten Luftzelle weiter; gibt es keine, ist das Ende nur zum Ansaugen offen.
 
-**Bauteile.** Ventil: R/Öffnung². Rückschlagventil: nur A → B. Überdruckventil: ab p_A − p_B > Einstelldruck. Pumpe: q = D·ω − G_i·X (X = Förderhöhe in Pa, D = Fördervolumen/2π, G_i so, dass bei 1500 U/min der Höchstdruck erreicht wird), Wellenmoment −D·X. Druckbehälter: p = p₀·v/(V − v).
+**Bauteile.** Ventil: R/Öffnung². Rückschlagventil: nur A → B. Überdruckventil: ab p_A − p_B > Einstelldruck. Pumpe: q = D·ω − G_i·X (X = Förderhöhe in Pa, D = Fördervolumen/2π, G_i so, dass bei 1500 U/min der Höchstdruck erreicht wird), Wellenmoment −D·X; sinkt der Druck am Saugende auf 0,05 bar absolut, fördert sie entsprechend weniger. Druckbehälter: p = p₀·v/(V − v).
 
 **Transport.** q·Δt/1 cm³ sammelt sich je Kante als Bruchteil. Ab einem ganzen Paket rückt der Inhalt entlang des stärksten Wegs von der Quelle zur Senke um eine Zelle vor; Kreisläufe werden als Ring gedreht. Höchstens 4000 Pakete je Tick.
 
-**Energie.** Strömungsverluste erwärmen den Rohrinhalt bzw. das Bauteil. Σ q·ρ·g·Δh und Σ q·p_außen werden als „Schwerkraft und Wasserstand“ gebucht.
+**Energie.** Strömungsverluste erwärmen den Rohrinhalt bzw. das Bauteil. Σ q·ρ·g·Δh und Σ q·(Flüssigkeitssäule vor den Öffnungen) werden als „Schwerkraft und Wasserstand“ gebucht; die Arbeit des Raumdrucks leistet das Gas selbst.
+
+## Geschlossene Räume
+
+**Raum.** Zusammenhängender Bereich (4 Nachbarn) nicht fester Vordergrundzellen, der den Weltrand nicht berührt. Alles andere steht unter Umgebungsdruck p₀.
+
+**Druck.** p = p₀ · Σ nᵢ / N mit N = Zahl der Gaszellen. Luft: n = m/m₀ · T/T₀. Dampf und teilweise verdampftes Wasser: n = 16 · Dampfanteil · T/T₀ (rund 20 bei 100 °C). Rauch: n = T/T₀. Höchstens 100 bar.
+
+**Luft.** Im Raum bleibt ihre Masse erhalten und verteilt sich gleichmäßig auf die Luftzellen. Im Freien hat jede Luftzelle die Normalmasse, der Unterschied wird als Umgebungsluft gebucht. Eine leergesaugte Zelle behält 1 Millionstel der Normalmasse.
+
+**Siedepunkt.** 1/T_s = 1/373,15 K − (R/L)·ln(p/p₀). Die Verdampfungswärme folgt aus den Wärmekapazitäten, damit die Enthalpie stetig bleibt. Zellen auf dem Siedeplateau nähern sich T_s je Tick um höchstens die Hälfte des Abstands, verkleinert um die Rückwirkung auf den Druck. In Rohren gilt T_s beim örtlichen Druck.
+
+**Arbeit.** Ausströmendes Volumen kostet das Gas im Raum q·p·Δt, einströmendes verdichtet und erwärmt es. An einer Öffnung wirkt der Raum als Feder mit der Steifigkeit p/N je Zelle.
+
+**Turbine.** q = k·Δp. k ist für Wasser einstellbar und wächst mit √(ρ₀·ρ)/ρ_Zelle für andere Stoffe. Nutzbare Leistung P: Wasser q·Δp; Gas (q/1 cm³)·m·x·c·T·(1 − (p₂/p₁)^(R/c)) mit Dampfanteil x. Wellenmoment 4·η·P/ω_L·(1 − ω/ω_L), nur bei Strömung von A nach B. Die Wellenarbeit wird bei Wasser vom Druckverlust, bei Gas von der Enthalpie des Pakets vor der Turbine abgezogen.
+
+**Wärmetauscher.** Je Anschluss P = G·(T_Rohrinhalt − T_Gehäuse), begrenzt wie ein Paarfluss.
 
 ## Kontaktregeln
 

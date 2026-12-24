@@ -1,4 +1,5 @@
 import { MODEL } from '../core/units';
+import type { Rooms } from '../grid/rooms';
 import type { WorldGrid } from '../grid/world';
 import { PHASE_GAS, type MaterialRegistry } from '../materials/registry';
 import { addEnergy, type ConversionTally } from './energy';
@@ -56,6 +57,10 @@ export interface ConductionOptions {
   ambientExchange: boolean;
   /** Oberflächen (Vorder-/Rückseite) nicht gasförmiger Zellen geben Wärme an die Umgebung ab. */
   surface: Float64Array | null;
+  /** Geschlossene Räume (Siedepunkt im Vordergrund). */
+  rooms: Rooms;
+  /** Siedepunkt im Rohr an einer Zelle (K). */
+  pipeBoil: (cell: number) => number;
 }
 
 export interface ConductionResult {
@@ -138,6 +143,7 @@ export function stepConduction(
     if (i + W < g.size) side(i + W, true);
   }
 
+  const label = opts.rooms.label;
   let boundary = 0;
   if (opts.ambientExchange) {
     const amb = MODEL.ambientK;
@@ -188,7 +194,9 @@ export function stepConduction(
   const book = (gr: WorldGrid, e: Float64Array, i: number): void => {
     const v = e[i]!;
     if (v === 0) return;
-    addEnergy(gr, reg, i, v, tally);
+    if (gr === g && label[i] !== 0) addEnergy(gr, reg, i, v, tally, opts.rooms.list[label[i]! - 1]!.boilK, true);
+    else if (gr === content && reg.boil[gr.material[i]!] !== 0) addEnergy(gr, reg, i, v, tally, opts.pipeBoil(i));
+    else addEnergy(gr, reg, i, v, tally);
     e[i] = 0;
   };
   for (let i = 0; i < g.size; i++) book(g, scratch, i);

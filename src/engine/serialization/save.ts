@@ -5,16 +5,16 @@ import { MAX_WORLD_SIZE, MIN_WORLD_SIZE, type WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 
 export const SAVE_FORMAT = 'physics-foundry-world';
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 /** Obergrenze für importierte Dateien (Zeichen). */
 export const MAX_SAVE_CHARS = 64 * 1024 * 1024;
 
 /** Belegte Zelle einer Technik-Ebene: [Index, Material, Temperatur, latent, Masse, Flags, aux, Variante]. */
 export type SparseCell = [number, number, number, number, number, number, number, number];
 
-export interface SaveFileV5 {
+export interface SaveFileV6 {
   format: typeof SAVE_FORMAT;
-  version: 5;
+  version: 6;
   savedAt: string;
   width: number;
   height: number;
@@ -75,7 +75,7 @@ function sparse(g: WorldGrid): SparseCell[] {
   return out;
 }
 
-export function serializeWorld(sim: Simulation): SaveFileV5 {
+export function serializeWorld(sim: Simulation): SaveFileV6 {
   sim.flushCommands();
   const g = sim.grid;
   const l = sim.ledger;
@@ -137,7 +137,7 @@ export function serializeWorldToString(sim: Simulation): string {
 }
 
 /**
- * Liest und validiert einen Spielstand (v1–v5). v2 hat keine Bauteile, v3 keine Mechanik, bis v4 lag die
+ * Liest und validiert einen Spielstand (v1–v6). v2 hat keine Bauteile, v3 keine Mechanik, bis v4 lag die
  * Technik im Vordergrund: Kabel, Wellen, Bauteile und an Bauteile angeschlossene Leiter ziehen in
  * die Technik-Ebenen um, an ihrer Stelle steht Luft; die Bilanzen beginnen neu. Wirft SaveError bei ungültigen Daten.
  * v1 (M1, ohne Wärmefeld) wird migriert: Zellen erhalten Maltemperatur und Malmasse
@@ -228,6 +228,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
   if (version >= 4) loadShafts(sim, data.shafts);
   for (let i = 0; i < size; i++) if (registry.get(sim.grid.material[i]!).layer || registry.get(sim.grid.material[i]!).key === 'housing') throw new SaveError('Technik im Vordergrund.');
   sim.invalidateTech(version >= 5 ? loadFluid(data.fluid, size) : null);
+  sim.measureRooms();
   sim.solveElectric();
   sim.tick = tick;
   try {
@@ -290,6 +291,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
     r.burnouts = int(rx.burnouts ?? 0, 'burnouts', 0, Number.MAX_SAFE_INTEGER);
   }
   sim.reactions.materialDelta.set(sim.ledger.reaction);
+  sim.measureRooms();
   sim.solveElectric();
   return sim;
 }

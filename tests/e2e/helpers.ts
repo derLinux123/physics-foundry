@@ -13,7 +13,7 @@ type HookFn =
   | 'materialAt'
   | 'energyResidualRelative'
   | 'energyExternal'
-  | 'viewMode'
+  | 'viewMode' | 'rooms'
   | 'surfaceCooling'
   | 'components'
   | 'fluidResult'

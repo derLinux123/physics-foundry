@@ -89,7 +89,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
       below: { temperatureK: 273.15, to: 'ice', latentHeat: 334_000 },
       above: { temperatureK: 373.15, to: 'steam', latentHeat: 2_257_000 },
     },
-    description: 'Fließt und breitet sich aus. Gefriert bei 0 °C, siedet bei 100 °C (Umgebungsdruck). Kühlt und erstickt Brände.',
+    description: 'Fließt und breitet sich aus. Gefriert bei 0 °C, siedet bei 100 °C, unter Druck erst bei höherer Temperatur. Kühlt und erstickt Brände.',
   },
   {
     key: 'oil',
@@ -147,7 +147,9 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     transitions: { below: { temperatureK: 373.15, to: 'water', latentHeat: 2_257_000 } },
     paintTemperatureK: 393.15,
     paintDensity: 1000,
-    description: 'Steigt auf, kondensiert unter 100 °C wieder zu Wasser. Eine Dampfzelle trägt die Stoffmenge einer Wasserzelle (keine Kompression modelliert).',
+    gasConstant: 461.5,
+    gasVolume: 16,
+    description: 'Steigt auf, kondensiert unter 100 °C wieder zu Wasser. Eine Dampfzelle trägt die Stoffmenge einer Wasserzelle. In einem geschlossenen Raum baut Dampf Druck auf (Modellwert: rund 20 Zellvolumen je Dampfzelle); mit dem Druck steigt der Siedepunkt.',
   },
   {
     key: 'smoke',

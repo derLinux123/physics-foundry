@@ -10,7 +10,7 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | L2 | ~~Reaktionen qualitativ~~ | – | ✅ M2: Abschrecken, Löschen, Entzünden entstehen aus Wärme; Verbrennung setzt `chemicalEnergy` frei |
 | L3 | **Umwandlungen erben die Masse der Zelle.** 1 Holzzelle (0,6 g) wird zu 1 Rauch- oder Aschezelle mit 0,6 g. Die Bewegung nutzt die Materialdichte, nicht die Zellmasse. | Masse ist exakt erhalten, aber eine Rauchzelle trägt mehr Masse, als ihre Dichte nahelegt. | Gas-/Stoffmengenmodell (M8) |
 | L4 | **Sauerstoff wird nicht verbraucht.** Verbrennung braucht Kontakt zu einem Oxidationsmittel (Luft); ohne Luftkontakt erstickt sie. Die Luft selbst bleibt unverändert. | Ein geschlossener Behälter mit viel Luft brennt beliebig lange; Brand in Luftblase wird nicht durch O₂-Mangel begrenzt. | Gasmodell (M8) |
-| L5 | **Luft ist passiv und unbegrenzt verdrängbar**, im Raster kein Druck, kein Vakuum. Druck gibt es nur in Rohren und Druckbehältern (F-Tabelle). | Räume wirken belüftet; Dampf in einem geschlossenen Kessel baut keinen Druck auf. | Dampfdruck in Räumen (M6/M8) |
+| L5 | **Ein Druck je geschlossenem Raum** (R-Tabelle), keine Luftströmung und keine Druckwellen im Raster. Im Freien ist Luft passiv und unbegrenzt verdrängbar. | Kein Wind, keine Explosion beim Öffnen; ein Loch entlastet sofort. | – |
 | L6 | **Bewegung ohne Trägheit**, höchstens eine Zelle pro Tick. | Fallen wirkt gleichförmig langsam. | evtl. Geschwindigkeitsfeld |
 | L7 | **Flüssigkeitsausbreitung** im Raster ohne Druckausgleich. | Ein gemaltes U-Rohr gleicht sich nicht aus; über Rohre verbundene Becken schon. | Rohre ✅ M5 |
 | L8 | **Rauch bleibt dauerhaft.** Dampf kondensiert jetzt unter 100 °C. | Rauch sammelt sich an der Decke. | offene Ränder/Abzug später |
@@ -27,8 +27,8 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | T2 | **Begrenzter Paarfluss** (≤ 25 % des paarweisen Ausgleichs je Tick), explizites Verfahren. | Kein Überschwingen, aber sehr leitfähige Paare (Metall) gleichen langsamer aus als nach Fourier. |
 | T3 | **Keine Strahlung zwischen Zellen, keine Konvektion als Luftströmung.** Abstrahlung und Luftkühlung nach außen nur vereinfacht über die Oberflächenkühlung (T12). | Glühende Lava heizt Nachbarn nur über direkten Kontakt (auch über Luft, die als Leiter wirkt). |
 | T4 | **Dampf mit effektiver Leitfähigkeit 20 W/(m·K)** statt 0,025, als Ersatz für Konvektion/Kondensation an Wänden. | Dampf kondensiert an kalten Flächen in sichtbarer Zeit. |
-| T5 | **Phasenwechsel bei festen Temperaturen**, druckunabhängig (Sieden immer bei 100 °C). Keine Verdunstung unterhalb des Siedepunkts, keine Unterkühlung. | Wasser bei 99 °C bleibt flüssig; Pfützen trocknen nicht. |
-| T6 | **Eine Dampfzelle trägt die Masse einer Wasserzelle** (keine Volumenausdehnung um ×1600). Gezeichneter Dampf hat daher die Masse von Wasser (Modellwert `paintDensity`). | Massenerhalt beim Verdampfen/Kondensieren exakt; Dampfvolumen unrealistisch klein. |
+| T5 | **Sieden bei einer festen Temperatur je Druck** (100 °C bei Umgebungsdruck, darüber nach Clausius-Clapeyron mit konstanter Verdampfungswärme). Keine Verdunstung unterhalb des Siedepunkts; Dampf richtet sich nach dem Gesamtdruck, nicht nach seinem Teildruck. | Wasser bei 99 °C bleibt im Freien flüssig; Pfützen trocknen nicht. |
+| T6 | **Eine Dampfzelle trägt die Masse einer Wasserzelle** (statt des 1600-fachen Volumens; Druckwirkung siehe R2). Gezeichneter Dampf hat daher die Masse von Wasser (Modellwert `paintDensity`). | Massenerhalt beim Verdampfen/Kondensieren exakt; Dampfvolumen unrealistisch klein. |
 | T7 | **Stein schmilzt bei 1300 K zu Lava** (ein Schmelzpunkt für ein Gesteinsgemisch, kein Erstarrungsbereich). Glas und Metall schmelzen noch nicht. | Metall bleibt bei jeder Temperatur fest. |
 | T8 | **Verbrennung vereinfacht:** feste Brenndauer je Zelle, Energiefreisetzung gleichmäßig pro Tick; die Zelle nimmt höchstens bis zur Flammentemperatur auf, der Rest gilt als **Abgasverlust** (verlässt das Modell, protokolliert). Brennstoff bleibt beim Erlöschen erhalten (Wiederzündung möglich). Erlöschen mit 50 K Hysterese unter der Zündtemperatur. | Brennwerte (Holz 16 MJ/kg, Öl 42 MJ/kg) sind Modellwerte; Flammen sind kein eigenes Gas. |
 | T9 | **Weltgrenzen standardmäßig adiabat.** Optional Wärmeaustausch mit einer Umgebung von 20 °C über die Randzellen (als „Weltgrenzen“ gebucht). | Ohne Rand kühlt eine Welt nie ab; mit Rand kühlt sie nur über die Ränder. |
@@ -66,7 +66,7 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | W3 | **Reibung ist konstantes Moment** (Lager, Maschinen, Bremse, Kupplung). Unter 0,01 rad/s Schlupf wächst es linear (regularisierte Haftreibung). | Eine haltende Bremse kriecht mit höchstens 0,1 U/min. Keine Losbrechmomente. |
 | W4 | **Implizites Euler-Verfahren** (Δt = 1/30 s), stabil für jede Trägheit. Es entzieht der Drehung je Tick ½·J·(Δω)²; dieser Betrag wird als Wärme in Welle und Gehäuse gebucht. | Anlauf und Abbremsen haben kleine zusätzliche Verluste (bei 1 s Anlaufzeit rund 1–2 %); die Energiebilanz bleibt exakt. |
 | W5 | **Motor = Generator:** Gleichstrommaschine mit konstanter Erregung, i = (U − k·ω)/R, M = k·i. Keine Induktivität, keine Eisenverluste, kein Kommutator. | Anlaufstrom springt sofort auf U/R. |
-| W6 | **Antrieb** ist eine externe Quelle mit Solldrehzahl und Momentgrenze, bis Turbinen existieren (M6). Seine Arbeit wird als „Antriebe“ gebucht. | – |
+| W6 | **Antrieb** ist eine externe Quelle mit Solldrehzahl und Momentgrenze, keine Turbine. Seine Arbeit wird als „Antriebe“ gebucht. | – |
 | W7 | **Getriebe** drehen auf beiden Seiten im gleichen Sinn; Verlust = (1 − η) der übertragenen Leistung, kein Leerlaufverlust. Widersprüchliche parallele Getriebe blockieren. | – |
 | W8 | **Verbinden verschieden schneller Wellen** ist ein unelastischer Stoß: Drehimpuls bleibt erhalten, die Energiedifferenz wird Wärme. | – |
 | W9 | Ist das gekoppelte Netz unlösbar (z. B. kurzgeschlossene ideale Quelle an derselben Maschine), behält die Welle ihre Drehzahl. | Warnstatus, keine erfundenen Werte. |
@@ -76,11 +76,11 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 
 | # | Vereinfachung | Folge |
 |---|---|---|
-| F1 | **Rohrinhalt ist inkompressibel**, auch Gas und Dampf. Elastisch sind nur Druckbehälter. | Keine Druckstöße; Dampf im Rohr dehnt sich nicht aus und treibt nichts an (M6). |
+| F1 | **Rohrinhalt ist inkompressibel**, auch Gas und Dampf. Elastisch sind nur Druckbehälter. | Keine Druckstöße; Dampf dehnt sich nur rechnerisch in der Turbine aus (R5). |
 | F2 | **Ein Paket je Rohrzelle** (1 cm³). Flüsse werden angesammelt, bis ein ganzes Paket weiterrückt; an Abzweigungen nimmt es den Weg mit dem größten Anteil. | Stoffe mischen sich im Rohr nicht; kleine Flüsse sind ruckweise sichtbar. |
 | F3 | **Strömungswiderstand ist ein Modellwert:** R = 1e6 Pa·s/m³ je Zelle · Zähigkeit · (1 + q/1,8 l/min). Gemeinsam für alle Rohre, kein Durchmesser. | Druckverlust steigt mit Länge und überproportional mit dem Durchfluss, ist aber nicht zur Auslegung geeignet. |
-| F4 | **Räume gelten als belüftet.** Vor Rohrenden zählt nur das Gewicht der Flüssigkeit darüber. Umgebungsluft strömt nach oder weicht aus und wird als „Umgebungsluft“ gebucht. Findet ausströmender Stoff keinen Platz, sperrt die Öffnung. | Kein Vakuum in Behältern, kein Heberabriss durch Unterdruck. |
-| F5 | **Unterdruck ist nicht begrenzt** (keine Kavitation, Saughöhe über 10 m möglich). | Pumpen saugen beliebig hoch an. |
+| F4 | **Rohrenden im Freien** sehen nur das Gewicht der Flüssigkeit darüber, in geschlossenen Räumen zusätzlich den Raumdruck. Im Freien strömt Umgebungsluft nach oder weicht aus („Umgebungsluft“). Findet ausströmender Stoff keinen Platz, sperrt die Öffnung. | – |
+| F5 | **Unterdruck ist nur für Pumpen begrenzt:** Am Saugende sinkt der Druck nicht unter 0,05 bar absolut, die Pumpe fördert dann weniger. Dampfblasen in saugenden Rohren entstehen nicht. | – |
 | F6 | **Rohre und Behälter platzen nicht.** Überdruckventile begrenzen Druck, sind aber nicht nötig. | – |
 | F7 | **Keine Lageenergie im Raster.** Arbeit der Schwerkraft am Rohrinhalt steht als eigene Bilanzzeile. | Bilanz bleibt geschlossen, Fallhöhe im Raster liefert keine Energie. |
 | F8 | **Kein Auftrieb durch Temperatur** (Dichte je Stoff konstant). | Kein Thermosiphon; Kreisläufe brauchen eine Pumpe. |
@@ -89,6 +89,19 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | F11 | **Durchführungen sind dicht.** Kabel, Wellen und Rohre gehen durch Wände, ohne ein Loch zu machen. Leitungen kreuzen Rohre und Wellen frei; Wellen und Rohre teilen sich eine Ebene und kreuzen einander nicht. | – |
 | F12 | **Druck ohne Bezug:** In einem geschlossenen Kreis ohne Öffnung oder Druckbehälter ist nur die Druckdifferenz bestimmt; die Anzeige zeigt „—“. | Keine erfundenen Werte. |
 | F13 | **Flächig gezeichnete Rohrblöcke** (nur über Dateien möglich, die Oberfläche zeichnet eine Zelle breit) kosten viel Rechenzeit: 40 × 40 Zellen ≈ 27 ms/Tick. | Übliche Netze: 1400 Rohrzellen ≈ 2 ms/Tick. |
+
+## M6 – Räume, Turbine, Wärmetauscher
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| R1 | **Geschlossen** ist ein Raum, wenn feste Zellen ihn lückenlos umgeben und er den Weltrand nicht berührt. Sand und Flüssigkeit dichten nicht ab. | Ein Kasten, der den Weltrand als Wand benutzt, gilt als offen; ein Siphon hält keinen Druck. |
+| R2 | **Dampf wirkt wie rund 20 Zellvolumen je Dampfzelle** (Modellwert `gasVolume`), real wären es etwa 1700. | Druck baut sich langsamer auf, und ein Kessel speichert etwa 80-mal so viel Dampf wie ein echter gleicher Größe. |
+| R3 | **Druck wirkt nur auf Rohrenden und den Siedepunkt.** Er bewegt weder Wasser noch Wände im Raster. | Kessel platzen nicht; ab 10 bar Überdruck erscheint nur eine Warnung. Das Modell endet bei 100 bar. |
+| R4 | **Gasgemisch vereinfacht:** An einem Rohrende im Gasraum strömt Dampf, sobald er mindestens die Hälfte des Drucks trägt, sonst die Zelle davor. | Zuerst wird meist die Luft aus dem Kessel gedrückt; Reste davon laufen im Kreis mit. |
+| R5 | **Turbine:** Düse mit linearem Durchlass, Moment fällt linear bis zur einstellbaren Leerlaufdrehzahl. Nutzbare Arbeit bei Gas: m·c·T·(1 − (p₂/p₁)^(R/c)) mal Wirkungsgrad; der Gegendruck ist mindestens der Dampfdruck des Inhalts hinter der Turbine. | Der Wirkungsgrad bleibt damit nahe der Carnot-Grenze der jeweiligen Temperaturen: bei 1–2 bar nur wenige Prozent. |
+| R6 | **Wasserkraft bleibt klein:** 1 m Fallhöhe und 1 l/min sind 0,16 W; der Rohrwiderstand begrenzt den Durchfluss. | Für Wasserkraft braucht es eine weite Düse, niedrige Drehzahl und einen leichtgängigen Generator. |
+| R7 | **Wärmetauscher** überträgt nur an den Rohrzellen direkt an seinen Anschlüssen. Sitzt dort ein Bauteil statt eines Rohrs, überträgt dieser Anschluss nichts. | Bei schnellem Durchfluss kondensiert Dampf nur teilweise. |
+| R8 | **Rauch** zählt im Raumdruck als eine Zelle Gas, unabhängig von seiner Masse. Verbrennung verbraucht weiterhin keinen Sauerstoff. | Ein Feuer im geschlossenen Raum geht nicht aus. |
 
 ## Bedienung / Plattform
 

@@ -36,7 +36,11 @@ export type FluidModel =
   /** Druckbehälter mit Gaspolster. */
   | 'tank'
   /** Druck- und Durchflussmesser in der Leitung. */
-  | 'pipegauge';
+  | 'pipegauge'
+  /** Turbine: Druckgefälle und Durchfluss treiben eine Welle. */
+  | 'turbine'
+  /** Zwei getrennte Rohrkreise mit Wärmeübergang über das Gehäuse. */
+  | 'exchanger';
 
 /** Inhalt einer Zelle, wenn er sich in Rohrnetz oder Behälter befindet. */
 export interface Parcel {
@@ -50,7 +54,7 @@ export interface Parcel {
 }
 
 export interface FluidResult {
-  /** Durchfluss A → B am Port A bzw. B in m³/s. */
+  /** Durchfluss A → B am Port A bzw. B in m³/s (Wärmetauscher: Kreis 1 bzw. 2). */
   q: number;
   qOut: number;
   /** Überdruck an Port A und B in Pa; NaN = kein Bezug. */
@@ -60,7 +64,7 @@ export interface FluidResult {
   pTank: number | null;
   /** In Wärme umgesetzte Leistung in W. */
   loss: number;
-  /** Von der Welle an die Flüssigkeit abgegebene Leistung in W (Pumpe). */
+  /** Von der Welle ans Fluid abgegebene Leistung in W (Pumpe); negativ: an die Welle (Turbine). */
   power: number;
 }
 
@@ -205,6 +209,7 @@ export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
       return 2;
     case 'machine':
     case 'pump':
+    case 'turbine':
     case 'drive':
     case 'flywheel':
     case 'brake':
@@ -217,7 +222,7 @@ export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
 }
 
 export function isFluidModel(model: ElectricModel): model is FluidModel {
-  return model === 'pump' || model === 'valve' || model === 'checkvalve' || model === 'relief' || model === 'tank' || model === 'pipegauge';
+  return model === 'pump' || model === 'valve' || model === 'checkvalve' || model === 'relief' || model === 'tank' || model === 'pipegauge' || model === 'turbine' || model === 'exchanger';
 }
 
 export interface PortGeometry {
@@ -229,7 +234,9 @@ export interface PortGeometry {
 }
 
 /**
- * Maschine und Pumpe: zusätzlich zwei Wellenenden quer zur Mitte (Index 2 und 3, durchgehende Welle).
+ * Wärmetauscher: zweiter Rohrkreis mit beiden Anschlüssen auf derselben Seite (Index 2 und 3), damit
+ * sich die Rohre beider Kreise nicht kreuzen müssen.
+ * Maschine, Pumpe und Turbine: zusätzlich zwei Wellenenden quer zur Mitte (Index 2 und 3, durchgehende Welle).
  * Ports: zweipolig A (Index 0) und B (Index 1); Masse: ein Port, verbunden in alle vier Richtungen.
  */
 export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: Rotation }): PortGeometry[] {
@@ -243,7 +250,7 @@ export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: 
     ];
   }
   const [dx, dy] = DIRS[c.rot]!;
-  const cross = def.model === 'machine' || def.model === 'pump';
+  const cross = def.model === 'machine' || def.model === 'pump' || def.model === 'turbine';
   const kind: PortKind = isFluidModel(def.model) ? 'fluid' : shaftSides(def.model) > 0 && !cross ? 'mech' : 'el';
   const out: PortGeometry[] = [
     { kind, cell: [c.x - dx, c.y - dy], outward: [[c.x - 2 * dx, c.y - 2 * dy]] },
@@ -251,6 +258,12 @@ export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: 
   ];
   if (cross) {
     out.push({ kind: 'mech', cell: [c.x, c.y], outward: [[c.x + dy, c.y - dx]] }, { kind: 'mech', cell: [c.x, c.y], outward: [[c.x - dy, c.y + dx]] });
+  }
+  if (def.model === 'exchanger') {
+    for (const s of [-1, 1]) {
+      const cell: [number, number] = [c.x + s * dx, c.y + s * dy];
+      out.push({ kind: 'fluid', cell, outward: [[cell[0] + dy, cell[1] - dx]] });
+    }
   }
   return out;
 }

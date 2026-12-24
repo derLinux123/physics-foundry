@@ -17,7 +17,7 @@ src/
   render/                 Canvas-2D-Renderer
   engine/                 ← Simulationskern, kein DOM
     core/                 Simulation, Befehle, Undo-Historie, RNG, Einheiten
-    grid/                 Zellraster (Typed Arrays), Formen, Bewegung
+    grid/                 Zellraster (Typed Arrays), Formen, Bewegung, geschlossene Räume
     materials/            Typen, Registry, Reaktionen
     electric/             Bauteile, Elektrik und Wellen (MNA), Leitungssegmente
     fluid/                Fluidnetz: dünn besetzter Löser, Druck/Durchfluss, Pakettransport
@@ -58,9 +58,10 @@ Vier gleich große `WorldGrid`s in `Simulation`: `grid` (Vordergrund, immer voll
 2. Rasterbewegung: Schwerkraft, Dichte, Ränder – §4.4/2
 3. Kontaktreaktionen (datengetrieben, enthalpieerhaltend) – §4.4/3
 4. Verbrennung (`materials/combustion.ts`): Zünden, Freisetzung, Erlöschen, Ausbrennen – §4.4/3+6
-5. Netze: `fluid.prepare` (Ventilzustände, Pumpenkennlinien) → `electric.solve` (`electric/network.ts`: Elektrik, Wellen und Pumpenmomente in einer MNA-Lösung) → `fluid.finish` (Drücke, Flüsse) → `fluid.step` (Inhalt bewegen); Buchung von Joulescher Wärme, Batterieladung und Netzteilenergie – §4.4/5+6
-6. Wärmeleitung und Phasenwechsel (`thermal/conduction.ts`, `thermal/energy.ts`), optional Randaustausch – §4.4/6+7
-7. Bestand, Masse, Energie zählen; Bilanz fortschreiben – §4.4/8
+5. Geschlossene Räume (`grid/rooms.ts`): Raumsuche, Luftausgleich, Druck, Siedegleichgewicht
+6. Netze: `fluid.prepare` (Ventilzustände, Pumpenkennlinien) → `electric.solve` (`electric/network.ts`: Elektrik, Wellen und Pumpenmomente in einer MNA-Lösung) → `fluid.finish` (Drücke, Flüsse) → `fluid.step` (Inhalt bewegen); Buchung von Joulescher Wärme, Batterieladung und Netzteilenergie – §4.4/5+6
+7. Wärmeleitung und Phasenwechsel (`thermal/conduction.ts`, `thermal/energy.ts`), optional Randaustausch – §4.4/6+7
+8. Bestand, Masse, Energie zählen; Bilanz fortschreiben – §4.4/8
 
 Stufe 4 der Bible (Signale) folgt mit M7.
 
@@ -84,6 +85,12 @@ Wellen (Material-Tag `shaft`) und mechanische Ports (`PortKind = 'mech'`) bilden
 
 Stoff existiert nur in `content`, in den Paketen der Druckbehälter und im Vordergrund. Das Netz hält nur Drücke, Flüsse und Paketbruchteile; Bruchteile und letzter Durchfluss werden mitgespeichert, damit ein geladener Stand bitgleich weiterläuft.
 
+## Räume und Turbinen (M6)
+
+`Rooms` leitet Räume und Drücke jeden Tick aus den Zellen ab (Union-Find über das Raster, ≈ 0,5–1 ms bei 256 × 192). Nichts davon wird gespeichert: Luftmasse, Temperatur und latente Wärme je Zelle genügen, deshalb läuft ein geladener Stand bitgleich weiter. Das Fluidnetz liest den Raumdruck an seinen Öffnungen und bucht die Arbeit am Raumgas; Doppelzählung ist ausgeschlossen, weil der Druck kein eigener Energiespeicher ist.
+
+Turbinen gehen wie Pumpen über `PumpCoupling` in das gemeinsame Gleichungssystem ein (Moment als lineare Funktion der eigenen Drehzahl).
+
 ## Externe Eingriffe
 
 Eingaben erzeugen `WorldCommand`-Objekte mit Material-*Schlüsseln* statt IDs. Sie werden am Tickbeginn bzw. im Pausenzustand sofort in Reihenfolge angewendet. Dadurch ist ein Lauf aus (Seed, Befehlsfolge mit Tick) vollständig reproduzierbar. Jede Zelländerung durch Werkzeuge wird in `ledger.external` gebucht; Undo/Redo als Bestandsdifferenz.
@@ -104,7 +111,7 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Speicherung
 
-`SaveFileV5` (v1–v4 werden gelesen; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
+`SaveFileV6` (v1–v5 werden gelesen; v6 führt Turbine und Wärmetauscher ein, das Format ist sonst wie v5; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
 
 IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo, Ansicht, Randaustausch für neue Welten) in `localStorage`.
 
@@ -118,6 +125,5 @@ Der Renderer zeichnet zuerst den Vordergrund deckend, darüber die Technik und z
 
 ## Erweiterungspunkte
 
-- Turbinen (M6): als weitere Zweige zwischen Fluid- und Wellenknoten im gemeinsamen System.
 - Neue Stufen in `Simulation.step()` zwischen Reaktionen und Telemetrie.
 - Bauteile mit Ports (`PortKind`) als eigener Zustandsspeicher außerhalb des Rasters; Kopplung über eine zentrale Buchungsstufe (Bible §15 „Modulgrenzen“).

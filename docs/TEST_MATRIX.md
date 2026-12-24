@@ -18,7 +18,8 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | T10 | Motor-Generator-Schleife ohne externe Energie | M4 | ✅ | `mechanics.test.ts` (Rotationsenergie fällt in jedem Tick bis zum Stillstand) |
 | T11 | Pumpe gegen verschlossenen Auslass | M5 | ✅ | `fluid.test.ts` (Höchstdruck, kein Durchfluss, Leistung wird Wärme) |
 | T12 | Zwei Volumen über Widerstand | M5 | ✅ | `fluid.test.ts` (Becken gleichen sich aus, Drosselventil, Bestand unverändert) |
-| T13–T14 | Gekoppelte Anlage | M6 | ⏳ | |
+| T13 | Gekoppelte Dampf-/Turbinen-/Generatoranlage | M6 | ✅ | `tests/integration/plant.test.ts` (geschlossener Kreislauf Kessel → Turbine → Wärmetauscher → Pumpe, Lampe leuchtet, Wassermenge konstant, Energie und Masse bilanziert) |
+| T14 | Wärmequelle abschalten | M6 | ✅ | `plant.test.ts` (läuft aus gespeichertem Dampf weiter und kommt zum Stillstand) |
 | T15 | Hystereseregelung | M7 | ⏳ | |
 | T16 | Speichern, Laden, weiterrechnen | M1 | ✅ | `tests/integration/determinism.test.ts` (bitgleich zu ununterbrochenem Lauf); mit Bauteilen in `electric.test.ts` |
 | T17 | iPhone Hoch-/Querformat | M0 | 🟡 ✅ emuliert, 👤 echtes Gerät offen | `tests/e2e/layout.spec.ts` (402×874, 874×402, 360×640, iPad, Desktop) |
@@ -47,6 +48,9 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | E2E Elektrik | `tests/e2e/electric.spec.ts` | Kreis mit Draht-Werkzeug bauen (Einrasten, 1 Zelle breit, Ausweichen um Bauteile), automatische Arbeitsansicht, Schalter per Antippen/Inspektor, Inspektor verdeckt Bauteil nicht, Leitungsstrom, Drehen, Verschieben durch Ziehen, Segment entfernen + Undo, Bilanz nach Laufen, Elektrikansicht |
 | Mechanik | `tests/integration/mechanics.test.ts` | Motorhochlauf, Umpolen, Last, Blockade mit Überhitzung, Leerlaufspannung, Schwungrad/Bremse, Getriebe beide Richtungen, parallele und widersprüchliche Getriebe, Kupplung, Port-Arten getrennt, Drehimpuls beim Verbinden, Undo/Verschieben/Leeren, 25 zufällige Maschinenketten (endlich, passiv, bilanziert), Speichern bitgleich |
 | Fluidnetz | `tests/integration/fluid.test.ts` | dünn besetzter Löser gegen Zufallsnetze, Steigrohr, freier Auslauf ohne Aufstauen, versperrte und gefrorene Rohre, Pumpe über Drehzahl, defekte Pumpe, Hydromotor, geschlossener Kreislauf, Rückschlag- und Überdruckventil, Druckbehälter (Füllen, Halten, Abgeben, Entfernen, Undo), ruhende Säule = ρ·g·h, Speichern bitgleich, 25 Zufallsnetze bilanziert |
+| Räume | `tests/integration/rooms.test.ts` | Raumsuche gegen Flutfüllung (60 Zufallswelten), Siedekurve, Kessel zu/offen, Nachverdampfung beim Öffnen, Lampe im Raum, Luftverdichtung durch Pumpe zwischen isotherm und adiabat |
+| Turbine | `tests/integration/turbine.test.ts` | ohne Druck und falsch herum wirkungslos, Wasserkraft ≤ q·Δp, Heißluft gegen Dampf, Wärmetauscher, Überdruckventil |
+| E2E Anlagen | `tests/e2e/plant.spec.ts` | Kessel zeichnen, Raum und Druck im Inspektor, Fluidansicht, Turbine und Wärmetauscher platzieren und öffnen |
 | Ebenen | `tests/integration/layers.test.ts` | Kabel durch Kesselwand, Strom nur in der Technik, Radierer je Ebene, unpassende Ebenen, Heizelement hinter Wasser, Rohrinhalt erwärmt Wasser, Umwandlung v4 → v5, ungültige v5-Dateien |
 | E2E Bedienung | `tests/e2e/controls.spec.ts` | alle Werkzeuge und Kacheln ohne Scrollen sichtbar und unbeschnitten, Welt springt beim Reiterwechsel nicht, Hand öffnet Bauteil und Leitung, Ziehen öffnet nichts, Mausrad scrollt Menü und Dock |
 | E2E Rohre | `tests/e2e/fluid.spec.ts` | Rohr durch Steinwand ziehen, Ventil schalten, Fluidansicht, Radierer-Umschalter |
@@ -61,7 +65,7 @@ Zellbilanzen sind exakt (ganzzahlig, Abweichung 0). Energie und Masse sind Gleit
 
 | Welt | leer | halb gefüllt | dicht |
 |---|---|---|---|
-| 192 × 128 | 0,8 ms/Tick | 2,5 ms/Tick | 4,0 ms/Tick |
-| 256 × 192 | 2,2 ms/Tick | 6,3 ms/Tick | 8,6 ms/Tick |
+| 192 × 128 | 1,2 ms/Tick | 3,5 ms/Tick | 5,7 ms/Tick |
+| 256 × 192 | 3,4 ms/Tick | 8,6 ms/Tick | 10,4 ms/Tick |
 
-Stand M5 (Messrauschen ±30 %, Container-CPU). Fluidnetz: 256 × 192 mit 1446 Rohrzellen ≈ 2 ms/Tick zusätzlich. Budget bei 30 Ticks/s: 33 ms.
+Stand M6; M5 auf demselben Rechner: 0,9 / 2,7 / 5,2 und 2,7 / 6,4 / 9,4 (Messrauschen ±30 %, Container-CPU). Fluidnetz: 256 × 192 mit 1446 Rohrzellen ≈ 2 ms/Tick zusätzlich. Budget bei 30 Ticks/s: 33 ms.

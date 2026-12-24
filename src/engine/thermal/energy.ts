@@ -1,5 +1,6 @@
 import { FLAG_BURNING, type WorldGrid } from '../grid/world';
-import type { MaterialRegistry } from '../materials/registry';
+import { MODEL } from '../core/units';
+import { BOIL_GAS, BOIL_LIQUID, type MaterialRegistry } from '../materials/registry';
 
 /** Zähler für Stoffumwandlungen (Phasenwechsel, Abbrand, Regeln) zur Bestandsbilanz. */
 export interface ConversionTally {
@@ -61,25 +62,97 @@ function switchMaterial(g: WorldGrid, reg: MaterialRegistry, i: number, to: numb
   }
 }
 
+/** Siedetemperatur in K bei Überdruck p (Pa) nach Clausius-Clapeyron mit konstanter Verdampfungswärme. */
+export function boilingPoint(reg: MaterialRegistry, p: number): number {
+  const v = reg.boil.indexOf(BOIL_GAS);
+  if (v < 0) return Infinity;
+  const T0 = reg.loT[v]!;
+  if (p === 0 || !Number.isFinite(p)) return T0;
+  const rel = Math.min(100, Math.max(0.02, 1 + p / MODEL.ambientPa));
+  return 1 / (1 / T0 - (reg.gasConstant[v]! / reg.loL[v]!) * Math.log(rel));
+}
+
+/** Dampfdruck in Pa (absolut) bei Temperatur T; Umkehrung von boilingPoint. */
+export function vaporPressure(reg: MaterialRegistry, T: number): number {
+  const v = reg.boil.indexOf(BOIL_GAS);
+  return v < 0 ? 0 : MODEL.ambientPa * Math.exp((reg.loL[v]! / reg.gasConstant[v]!) * (1 / reg.loT[v]! - 1 / T));
+}
+
+/** Verdampfungswärme in J/kg bei Temperatur T; folgt aus den Wärmekapazitäten beider Phasen. */
+function vaporHeat(reg: MaterialRegistry, vapor: number, T: number): number {
+  const w = reg.loTo[vapor]!;
+  return reg.loL[vapor]! + (reg.heatCapacity[vapor]! - reg.heatCapacity[w]!) * (T - reg.loT[vapor]!);
+}
+
+/** Dampfanteil (0…1) einer Wasser- oder Dampfzelle aus ihrer latenten Wärme. */
+export function vaporFraction(g: WorldGrid, reg: MaterialRegistry, i: number): number {
+  const m = g.material[i]!;
+  const l = g.latent[i]!;
+  if (reg.boil[m] === BOIL_LIQUID) return l <= 0 ? 0 : Math.min(1, l / vaporHeat(reg, reg.upTo[m]!, g.temperature[i]!));
+  if (reg.boil[m] === BOIL_GAS) return l >= 0 ? 1 : Math.max(0, 1 + l / vaporHeat(reg, m, g.temperature[i]!));
+  return 0;
+}
+
+/**
+ * Nähert eine Wasser- oder Dampfzelle dem Siedepunkt Ts an (Anteil share des Abstands).
+ * Fühlbare und latente Wärme tauschen, die Enthalpie der Zelle bleibt gleich.
+ */
+export function relaxBoiling(g: WorldGrid, reg: MaterialRegistry, i: number, Ts: number, share: number, tally: ConversionTally | null): void {
+  const m = g.material[i]!;
+  const c = reg.heatCapacity[m]!;
+  const T = g.temperature[i]!;
+  const l = g.latent[i]!;
+  let d = (Ts - T) * share;
+  if (d === 0) return;
+  if (reg.boil[m] === BOIL_LIQUID) {
+    if (T <= Ts && l <= 0) return;
+    if (d > 0) d = Math.min(d, l / c);
+  } else {
+    if (T >= Ts && l >= 0) return;
+    if (d < 0) d = Math.max(d, l / c);
+  }
+  g.temperature[i] = T + d;
+  g.latent[i] = l - c * d;
+  addEnergy(g, reg, i, 0, tally, Ts, true);
+}
+
 /**
  * Führt einer Zelle die Energie dE (J, auch negativ) zu.
  * Erreicht die Zelle eine Übergangstemperatur, bleibt sie dort stehen und sammelt
  * latente Wärme, bis der Phasenwechsel vollständig ist; überschüssige Energie geht
  * in die neue Phase über. Energie wird dabei exakt erhalten.
+ *
+ * Ts ist der Siedepunkt am Ort der Zelle (fehlt = Umgebungsdruck). keep: Die Zelle steht in einem
+ * geschlossenen Raum und siedet bei ihrer eigenen Temperatur weiter; den Ausgleich zum
+ * Siedepunkt des Raums übernimmt relaxBoiling, weil er auf den Druck zurückwirkt.
  */
-export function addEnergy(g: WorldGrid, reg: MaterialRegistry, i: number, dE: number, tally: ConversionTally | null): void {
+export function addEnergy(g: WorldGrid, reg: MaterialRegistry, i: number, dE: number, tally: ConversionTally | null, Ts?: number, keep = false): void {
   const m = g.mass[i]!;
   if (!(m > 0)) return;
   let de = dE / m;
   for (let guard = 0; guard < 8; guard++) {
     const mat = g.material[i]!;
     const c = reg.heatCapacity[mat]!;
-    const up = reg.upT[mat]!;
-    const lo = reg.loT[mat]!;
+    let up = reg.upT[mat]!;
+    let lo = reg.loT[mat]!;
+    let Lup = reg.upL[mat]!;
+    let Llo = reg.loL[mat]!;
+    if (Ts !== undefined && reg.boil[mat] !== 0) {
+      const T = g.temperature[i]!;
+      const l = g.latent[i]!;
+      if (reg.boil[mat] === BOIL_LIQUID) {
+        // latent < 0 heißt: die Zelle gefriert gerade
+        up = keep && l > 0 ? T : keep ? Math.max(T, Ts) : Ts;
+        Lup = vaporHeat(reg, reg.upTo[mat]!, up);
+      } else {
+        lo = keep && l < 0 ? T : keep ? Math.min(T, Ts) : Ts;
+        Llo = vaporHeat(reg, mat, lo);
+      }
+    }
     const h = c * g.temperature[i]! + g.latent[i]! + de;
     if (h > c * up) {
       const lat = h - c * up;
-      const L = reg.upL[mat]!;
+      const L = Lup;
       g.temperature[i] = up;
       if (lat >= L) {
         switchMaterial(g, reg, i, reg.upTo[mat]!, tally);
@@ -94,7 +167,7 @@ export function addEnergy(g: WorldGrid, reg: MaterialRegistry, i: number, dE: nu
     }
     if (h < c * lo) {
       const lat = h - c * lo;
-      const L = reg.loL[mat]!;
+      const L = Llo;
       g.temperature[i] = lo;
       if (-lat >= L) {
         switchMaterial(g, reg, i, reg.loTo[mat]!, tally);

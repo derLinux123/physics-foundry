@@ -1,4 +1,4 @@
-# Material- und Bauteilkatalog (M5)
+# Material- und Bauteilkatalog (M6)
 
 Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Seit M2 sind Dichte, Bewegung, Wärmekapazität c und Wärmeleitfähigkeit λ wirksam. Elektrisch wirkt seit M3 nur der Tag `conductor` (ideale Leitung); ρₑ ist hinterlegt, wird aber noch nicht genutzt.
 
@@ -11,7 +11,7 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 | 4 | `water` | Wasser | flüssig | 1000 | 4186 | 0,6 | 50 | < 0 °C → Eis (334 kJ/kg), > 100 °C → Dampf (2257 kJ/kg) |
 | 5 | `oil` | Öl | flüssig | 900 | 1970 | 0,15 | 1e12 | brennbar: Zündung 257 °C, Flamme 1027 °C, 42 MJ/kg, 90 Ticks → Rauch |
 | 6 | `lava` | Lava | flüssig | 2600 | 1000 | 1,5 | 10 | gezeichnet 1177 °C; < 1027 °C → Stein (400 kJ/kg) |
-| 7 | `steam` | Dampf | Gas | 0,6 (Bewegung) | 2010 | 20 (effektiv) | 1e14 | gezeichnet 120 °C mit Masse wie Wasser; < 100 °C → Wasser |
+| 7 | `steam` | Dampf | Gas | 0,6 (Bewegung) | 2010 | 20 (effektiv) | 1e14 | gezeichnet 120 °C mit Masse wie Wasser; < 100 °C → Wasser (unter Druck höher); im geschlossenen Raum rund 20 Zellvolumen |
 | 8 | `smoke` | Rauch | Gas | 0,9 (Modell) | 1050 | 0,025 | 1e14 | Verbrennungsprodukt |
 | 9 | `stone` | Stein | fest | 2600 | 790 | 2,5 | 1e9 | > 1027 °C → Lava (400 kJ/kg) |
 | 10 | `wood` | Holz | fest | 600 | 1700 | 0,15 | 1e14 | brennbar: Zündung 300 °C, Flamme 927 °C, 16 MJ/kg, 300 Ticks → Asche 35 % / Rauch 65 % |
@@ -44,7 +44,7 @@ Quelle: `src/content/components/index.ts`. Länge 3 Zellen; Port A links, Port B
 | `ammeter` | Amperemeter | 1 mΩ, misst I von A nach B | – | 127 °C |
 | `ground` | Masse | 1×1, Bezug 0 V, verbindet in alle 4 Richtungen | – | 1727 °C |
 
-### Rohre (M5)
+### Rohre (M5, M6)
 
 Port A links, Port B rechts (Drehung 0), Anschlüsse rautenförmig.
 
@@ -56,6 +56,8 @@ Port A links, Port B rechts (Drehung 0), Anschlüsse rautenförmig.
 | `relief` | Überdruckventil | 50 kPa | 427 °C |
 | `tank` | Druckbehälter | 300 cm³ | 427 °C |
 | `pipegauge` | Druck-/Durchflussmesser | – | 227 °C |
+| `turbine` | Turbine (Wellenanschluss quer zur Mitte) | Düse 1 l/min Wasser bei 1 bar, Leerlauf 3000 U/min, η 0,7, J 0,002 kg·m² | 627 °C |
+| `exchanger` | Wärmetauscher (Kreis 2: beide Anschlüsse oben) | 50 W/K je Anschluss | 627 °C |
 
 Die mechanischen Bauteile (M4) stehen in `src/content/components/index.ts`.
 

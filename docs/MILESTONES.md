@@ -11,7 +11,7 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M3.1 – Bauen und Lesbarkeit | ✅ abgenommen (mit Oberflächenkühlung 0.3.2) | Stromkreise auf dem Handy sauber bauen und lesen |
 | M4 – Mechanik | ✅ abgenommen | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz (mit Technik-Ebenen) | ✅ abgenommen | Druckverlust, Flussrichtung, geschlossene Netze |
-| M6 – Integrierte Anlagen | ⏳ offen | eigenes Modellkraftwerk baubar |
+| M6 – Integrierte Anlagen | 🟡 umgesetzt, Abnahme offen | eigenes Modellkraftwerk baubar |
 | M7 – Automation | ⏳ offen | Regelkreise reagieren auf berechnete Zustände |
 | M8 – Ausbau | ⏳ offen | neue Komponenten fügen sich in bestehende Gesetze |
 | M9 – Polish | ⏳ offen | Langzeittest, iPhone-Test, Offline-Start |
@@ -88,8 +88,16 @@ Die Ebenen kamen auf Nutzerwunsch dazu: Leitungen ersetzten bisher die Pixel, du
 4. **Bauteile:** Pumpe, Ventil, Rückschlagventil, Überdruckventil, Druckbehälter, Druck-/Durchflussmesser.
 5. **Abnahme:** T11 und T12 automatisiert, dazu geschlossener Kreislauf, Druckverlust, Flussrichtung und 25 Zufallsnetze mit geschlossener Bilanz.
 
-Offen: Turbinen, Wärmetauscher und Dampfdruck in Räumen (M6).
-
 Nachtrag 0.5.1 auf Nutzerwunsch: Palette mit Reitern statt Scrollen, Hand öffnet Technik.
 
-## Nächster Meilenstein: M6 – Integrierte Anlagen
+## M6 – Integrierte Anlagen (umgesetzt, Abnahme offen)
+
+1. **Räume:** Jeder dicht umschlossene Raum hat einen gemeinsamen Gasdruck; der Siedepunkt folgt dem Druck.
+2. **Turbine:** Dampf, Wasser oder Luft unter Druck treibt eine Welle.
+3. **Wärmetauscher:** zwei getrennte Kreise; damit kondensiert Dampf und der Kreislauf lässt sich schließen.
+4. **Sicherheit:** Warnung ab 10 bar Überdruck, Überdruckventile begrenzen den Kesseldruck. Kessel platzen nicht.
+5. **Abnahme:** T13 und T14 automatisiert. Gemessen: 1,5 kW Heizleistung ergeben im Kreislauf rund 45 W an der Lampe.
+
+Offen: Regelung (M7). Weitere Stoffe mit eigener Funktion (z. B. Brennstoffe, Metalle mit Schmelzpunkt, weitere Flüssigkeiten und Gase) auf Nutzerwunsch in M8.
+
+## Nächster Meilenstein: M7 – Automation

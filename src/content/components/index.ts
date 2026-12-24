@@ -350,6 +350,35 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     maxTemperatureK: 500,
     description: 'Wird in eine Rohrleitung eingesetzt. Zeigt Überdruck gegen die Umgebung und Durchfluss (positiv = links nach rechts).',
   },
+  {
+    key: 'turbine',
+    name: 'Turbine',
+    model: 'turbine',
+    category: 'fluid',
+    length: 3,
+    params: [
+      { key: 'nozzle', label: 'Düse: Wasser bei 1 bar', unit: 'l/min', min: 0.05, max: 200, default: 1 },
+      { key: 'runawayRpm', label: 'Leerlaufdrehzahl', unit: 'U/min', min: 100, max: 20000, default: 3000 },
+      { key: 'efficiency', label: 'Bester Wirkungsgrad', unit: '', min: 0.1, max: 0.9, default: 0.7 },
+      { key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: 0.002 },
+    ],
+    color: [70, 130, 150],
+    symbol: 'T',
+    maxTemperatureK: 900,
+    description: 'Strömt Dampf, Wasser oder Luft unter Druck von links nach rechts hindurch, treibt sie die Welle quer zur Mitte an. Am meisten leistet sie bei halber Leerlaufdrehzahl. Eine enge Düse staut mehr Druck auf (Dampf), Wasserkraft braucht eine weite Düse und eine niedrige Drehzahl.',
+  },
+  {
+    key: 'exchanger',
+    name: 'Wärmetauscher',
+    model: 'exchanger',
+    category: 'fluid',
+    length: 3,
+    params: [{ key: 'transfer', label: 'Übertragung je Anschluss', unit: 'W/K', min: 0.1, max: 500, default: 50 }],
+    color: [140, 100, 70],
+    symbol: 'W',
+    maxTemperatureK: 900,
+    description: 'Zwei getrennte Rohrkreise: einer von links nach rechts, der andere über die beiden Anschlüsse oben. Wärme fließt vom warmen in den kalten Kreis, die Stoffe mischen sich nicht. Mit kaltem Wasser im zweiten Kreis kondensiert Dampf.',
+  },
 ];
 
 /**
@@ -371,3 +400,5 @@ export const FUSE_TRIP_TICKS = 3;
 export const PUMP_RATED_RPM = 1500;
 /** Lagerreibung einer Pumpe (N·m). */
 export const PUMP_FRICTION = 0.002;
+/** Lagerreibung einer Turbine (N·m). */
+export const TURBINE_FRICTION = 0.0001;

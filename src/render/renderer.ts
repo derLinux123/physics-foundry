@@ -1,4 +1,5 @@
 import { hash2 } from '../engine/core/rng';
+import { ROOM_WARN_PA } from '../engine/grid/rooms';
 import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
 import { PHASE_GAS, PHASE_LIQUID, type MaterialRegistry } from '../engine/materials/registry';
 import type { Camera } from '../input/camera';
@@ -228,6 +229,7 @@ export class Renderer {
       ctx.drawImage(this.veil, o.x, o.y, grid.width * z, grid.height * z);
     }
     this.drawComponents(sim, camera, now, true);
+    this.drawRooms(sim, camera);
     // Weltgrenze (geschlossener Rand)
     ctx.strokeStyle = '#3a4350';
     ctx.lineWidth = 1;
@@ -298,7 +300,14 @@ export class Renderer {
   private fillFluid(sim: Simulation, pixels: boolean): void {
     let pmax = 0;
     for (const p of sim.fluid.nodeP) if (Number.isFinite(p)) pmax = Math.max(pmax, Math.abs(p));
+    for (const r of sim.rooms.list) pmax = Math.max(pmax, Math.abs(r.p));
     this.lastPmax = pmax;
+    // Geschlossene Räume in der Farbe ihres Drucks
+    for (const r of sim.rooms.list) {
+      const [cr, cg, cb] = lerp(PRESSURE_STOPS, pmax > 1 ? r.p / pmax : 0);
+      const c = rgba(cr, cg, cb);
+      for (const i of r.cells) this.pixels[i] = mix(this.pixels[i]!, c, 0.35);
+    }
     if (!pixels) return;
     for (let i = 0; i < sim.grid.size; i++) {
       const n = sim.fluid.cellNode[i]!;
@@ -306,6 +315,36 @@ export class Renderer {
       const [r, g, b] = this.pressureColor(sim, n);
       this.pixels[i] = rgba(r, g, b);
     }
+  }
+
+  /** Druck geschlossener Räume: in der Fluidansicht immer, sonst nur als Warnung bei zu hohem Druck. */
+  private drawRooms(sim: Simulation, camera: Camera): void {
+    const ctx = this.ctx;
+    const W = sim.grid.width;
+    ctx.save();
+    ctx.font = '600 11px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const r of sim.rooms.list) {
+      const hot = r.p >= ROOM_WARN_PA;
+      if (!hot && (this.viewMode !== 'fluid' || r.cells.length < 12)) continue;
+      const top = r.cells[0]!;
+      const y = Math.floor(top / W);
+      let end = top % W;
+      const start = end;
+      for (const i of r.cells) {
+        if (Math.floor(i / W) !== y) break;
+        end = i % W;
+      }
+      const p = camera.worldToScreen((start + end + 1) / 2, y + 0.5);
+      const text = `${hot ? '⚠ ' : ''}${formatPressure(r.p)}`;
+      const w = ctx.measureText(text).width + 8;
+      ctx.fillStyle = hot ? 'rgba(120,16,16,0.92)' : 'rgba(10,12,15,0.85)';
+      ctx.fillRect(p.x - w / 2, p.y - 8, w, 16);
+      ctx.fillStyle = hot ? '#ffe0d8' : '#cfe3ff';
+      ctx.fillText(text, p.x, p.y);
+    }
+    ctx.restore();
   }
 
   private pressureColor(sim: Simulation, node: number): [number, number, number] {
@@ -787,7 +826,7 @@ export class Renderer {
         const sn = sim.electric.shaftNodesOf(c.id) ?? [];
         sn.forEach((node, side) => {
           const a = (this.spin[node] ?? 0) * 2 * Math.PI;
-          const mx = sn.length === 2 ? (side === 0 ? 5 : 25) : def.model === 'pump' || def.model === 'machine' || def.model === 'drive' || def.model === 'mload' ? 15 : 24;
+          const mx = sn.length === 2 ? (side === 0 ? 5 : 25) : def.model === 'pump' || def.model === 'turbine' || def.model === 'machine' || def.model === 'drive' || def.model === 'mload' ? 15 : 24;
           const mr = mx === 15 ? 4.5 : 2.6;
           ctx.fillStyle = '#7fd4ff';
           ctx.beginPath();

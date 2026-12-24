@@ -1,4 +1,4 @@
-import { AMMETER_RESISTANCE, FUSE_RESISTANCE, GEAR_COMPLIANCE, PUMP_FRICTION, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
+import { AMMETER_RESISTANCE, FUSE_RESISTANCE, GEAR_COMPLIANCE, PUMP_FRICTION, TURBINE_FRICTION, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
 import type { WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 import { solveLinear } from './linear';
@@ -25,7 +25,7 @@ export interface ElectricTotals {
 export const noTotals = (): ElectricTotals => ({ supplyW: 0, batteryW: 0, lossW: 0, driveW: 0, frictionW: 0 });
 
 /**
- * Rückwirkung des Fluidnetzes auf die Pumpenwellen (Reihenfolge comps):
+ * Rückwirkung des Fluidnetzes auf die Wellen von Pumpen und Turbinen (Reihenfolge comps):
  * Moment auf Welle i = −(a[i] + Σ B[i][j]·ω[j]). B ist positiv semidefinit.
  */
 export interface PumpCoupling {
@@ -381,6 +381,7 @@ export class ElectricNetwork {
       if (model === 'machine') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.friction!, role: 'loss' });
       else if (model === 'bearing') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
       else if (model === 'pump') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: PUMP_FRICTION, role: 'loss' });
+      else if (model === 'turbine') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: TURBINE_FRICTION, role: 'loss' });
       if (c.broken) continue;
       if (model === 'brake' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
       else if (model === 'drive' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: v.rpm! * RPM, limit: v.maxTorque!, role: 'drive' });

@@ -5,6 +5,7 @@ import { orthoRoute } from '../engine/grid/shapes';
 import { symbolSvg } from '../render/symbols';
 import { MODEL, kelvinToCelsius } from '../engine/core/units';
 import { getDefaultCatalog } from '../engine/electric/catalog';
+import { ROOM_WARN_PA } from '../engine/grid/rooms';
 import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
 import type { LayerId } from '../engine/core/commands';
 import { tankEnergy } from '../engine/fluid/network';
@@ -144,6 +145,7 @@ export class App {
   private inspectedComp: number | null = null;
   /** Inspektor zeigt zuerst die Technik der Zelle (mit der Hand angetippt). */
   private inspectTech = false;
+  private pressureWarned = false;
   private wireDrag: { raw: CellPoint; start: Snap; end: Snap; horizontal: boolean | null; moved: boolean; kind: PortKind } | null = null;
   private moveDrag: { id: number; start: CellPoint; grabX: number; grabY: number; moved: boolean; x: number; y: number } | null = null;
   /** Aufgebautes Inspektor-Gerüst (Bauteil-ID), damit Eingabefelder beim Aktualisieren erhalten bleiben. */
@@ -249,12 +251,20 @@ export class App {
     const selected = this.inspectedComp !== null ? this.sim.component(this.inspectedComp) : undefined;
     if (preview.kind === 'none' && selected) preview = { kind: 'selection', cells: footprint(this.sim.catalog.def(selected.key), selected) };
     this.renderer.render(this.sim, this.camera, preview);
+    this.warnPressure();
     while (this.sim.notices.length > 0) this.toast(this.sim.notices.shift()!, true);
     const now = performance.now();
     if (now - this.lastUiUpdate > 250) {
       this.lastUiUpdate = now;
       this.updateUi(false);
     }
+  }
+
+  /** Einmaliger Hinweis, sobald ein Raum den Warndruck erreicht (die Anzeige am Raum bleibt stehen). */
+  private warnPressure(): void {
+    const high = this.sim.rooms.list.some((r) => r.p >= ROOM_WARN_PA);
+    if (high && !this.pressureWarned) this.toast(`Zu hoher Druck: über ${formatPressure(ROOM_WARN_PA)} in einem geschlossenen Raum. Ein Überdruckventil begrenzt ihn.`, true);
+    this.pressureWarned = high;
   }
 
   private observeSize(): void {
@@ -1322,6 +1332,7 @@ export class App {
         <dt>Phase</dt><dd>${esc(PHASE_LABELS[m.phase] ?? m.phase)}</dd>
         <dt>Temperatur</dt><dd>${formatNumber(round1(kelvinToCelsius(g.temperature[i]!)))} °C</dd>
         ${phaseLine(this.registry, m.id, g.latent[i]!)}
+        ${this.roomRows(i)}
         <dt>Masse</dt><dd>${formatNumber(round3(g.mass[i]! * 1000))} g</dd>
         <dt>Dichte</dt><dd>${formatNumber(m.density)} kg/m³ <span class="tag">Modellwert</span></dd>
         <dt>c · λ</dt><dd>${formatNumber(m.heatCapacity)} J/(kg·K) · ${formatNumber(m.thermalConductivity)} W/(m·K) <span class="tag">Modellwert</span></dd>
@@ -1329,6 +1340,15 @@ export class App {
       </dl>
       <p>${esc(m.description)}</p>`;
     $(box, '.inspector-body').innerHTML = this.inspectTech && tech ? `${tech}<p>Davor: ${esc(m.name)}, ${formatNumber(round1(kelvinToCelsius(g.temperature[i]!)))} °C</p>` : front + tech;
+  }
+
+  /** Druck des geschlossenen Raums, zu dem eine Zelle gehört. */
+  private roomRows(i: number): string {
+    const r = this.sim.rooms.at(i);
+    if (!r) return '';
+    return `<dt>Raumdruck</dt><dd class="${r.p >= ROOM_WARN_PA ? 'warn' : ''}"><strong>${formatPressure(r.p)}</strong> Überdruck${r.p >= ROOM_WARN_PA ? ' · zu hoch' : ''}</dd>
+        <dt>Raum</dt><dd>geschlossen, ${r.gas} von ${r.cells.length} Zellen Gas</dd>
+        <dt>Siedepunkt</dt><dd>${formatNumber(round1(kelvinToCelsius(r.boilK)))} °C bei diesem Druck</dd>`;
   }
 
   /** Technik hinter einer Zelle: Leitung, Welle oder Rohr mit Messwerten. */
@@ -1464,11 +1484,19 @@ export class App {
         `<dt>Gespeichert</dt><dd>${si(tankEnergy(V, v))} J</dd>`,
       ];
     }
+    if (model === 'exchanger') {
+      const [a, b] = this.sim.fluid.exchanged.get(comp.id) ?? [0, 0];
+      return [
+        `<dt>Kreis 1</dt><dd>${formatFlow(r.q)} · ${a >= 0 ? 'gibt ab' : 'nimmt auf'} <strong>${si(Math.abs(a))} W</strong></dd>`,
+        `<dt>Kreis 2 (oben)</dt><dd>${formatFlow(r.qOut)} · ${b >= 0 ? 'gibt ab' : 'nimmt auf'} <strong>${si(Math.abs(b))} W</strong></dd>`,
+      ];
+    }
     const rows = [
       `<dt>Durchfluss</dt><dd><strong>${formatFlow(r.q)}</strong> (links → rechts)</dd>`,
       `<dt>Druck</dt><dd>links ${formatPressure(r.pa)} · rechts ${formatPressure(r.pb)}</dd>`,
     ];
     if (model === 'pump') rows.push(`<dt>${r.power >= 0 ? 'Ans Fluid' : 'Vom Fluid'}</dt><dd>${si(Math.abs(r.power))} W</dd>`);
+    if (model === 'turbine') rows.push(`<dt>An die Welle</dt><dd><strong>${si(this.sim.fluid.turbineMean.get(comp.id) ?? 0)} W</strong> im Mittel · gerade ${si(-r.power)} W</dd>`);
     if (model !== 'pipegauge') rows.push(`<dt>Verlust</dt><dd>${si(r.loss)} W</dd>`);
     return rows;
   }
@@ -1581,6 +1609,7 @@ export class App {
       <h4>Rohre</h4>
       <table class="kv"><tbody>
         <tr><td>Pumpen geben ans Fluid ab</td><td>${si(this.sim.fluid.pumpW)} W</td></tr>
+        <tr><td>Turbinen geben an Wellen ab</td><td>${si(this.sim.fluid.turbineW)} W</td></tr>
         <tr><td>Strömungsverluste</td><td>${si(this.sim.fluid.lossW)} W</td></tr>
         <tr><td>Strömungswärme in Rohren gesamt</td><td>${si(l.hydraulicHeat)} J</td></tr>
         <tr><td>Rohrzellen</td><td>${this.sim.fluid.pipeCount}</td></tr>
@@ -1597,7 +1626,7 @@ export class App {
       <table><thead><tr><th>Material</th><th>Bestand</th><th>Werkzeuge</th><th>Umwandlung</th><th>Abw.</th></tr></thead><tbody>${rows}</tbody></table>
       <p class="meta">Phasenwechsel: ${t.phaseChanges} · Entzündungen: ${t.ignitions} · Erloschen: ${t.extinguished} · Ausgebrannt: ${t.burnouts}</p>
       ${fires ? `<h4>Kontaktregeln</h4><ul class="fires">${fires}</ul>` : ''}
-      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), Oberflächenkühlung linear vereinfacht, keine Konvektion als Wärmetransport im Raster, Druck nur in Rohren und Druckbehältern (Räume gelten als belüftet), Rohre platzen nicht; Leitungen ohne Widerstand, Wellen starr und bruchfest. Siehe Dokumentation.</p>`;
+      <p class="meta warn">Modellgrenzen: beschleunigte Wärmeleitung (×${MODEL.thermalAcceleration}), Oberflächenkühlung linear vereinfacht, keine Konvektion als Wärmetransport im Raster, Räume haben einen einheitlichen Druck ohne Luftströmung, Dampf braucht weniger Platz als in Wirklichkeit, Kessel und Rohre platzen nicht; Leitungen ohne Widerstand, Wellen starr und bruchfest. Siehe Dokumentation.</p>`;
   }
 
   private toast(msg: string, error = false): void {
@@ -1637,6 +1666,7 @@ export class App {
       energyExternal: () => this.sim.ledger.energyExternal,
       surfaceCooling: () => this.sim.settings.surfaceCooling,
       viewMode: () => this.renderer.viewMode,
+      rooms: () => this.sim.rooms.list.map((r) => ({ cells: r.cells.length, gas: r.gas, p: r.p, boilK: r.boilK })),
       view: (x: number, y: number, zoom: number) => this.camera.centerOn(x + 0.5, y + 0.5, zoom),
       wireFlow: (x: number, y: number) => {
         const f = this.renderer.wireFlows(this.sim);
@@ -1658,6 +1688,7 @@ export class App {
 /** Kachelbeschriftung: kurze Form und Trennstellen (weiche Trennstriche) für schmale Kacheln. */
 function tileLabel(name: string): string {
   if (name === 'Druck-/Durchflussmesser') return 'Messgerät';
+  if (name === 'Wärmetauscher') return 'Wärme\u00adtauscher';
   return name.replace(/(Isolier|Ampere|Heiz|Schwung|Arbeits|Wider|Rückschlag|Überdruck|Druck)(?=[a-zäöü])/, '$1\u00ad');
 }
 
@@ -1832,7 +1863,7 @@ function layoutHtml(): string {
       <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
       <p class="meta">Aus: wärmedicht (adiabat). Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht. Beide Optionen gelten für diese Welt und als Voreinstellung für neue Welten.</p>
       <h4>Modellstand</h4>
-      <p class="meta">M5 Rohre und Ebenen: Leitungen, Wellen, Rohre und Bauteile liegen hinter dem Material; Fluidnetz mit Druck, Durchfluss, Pumpe, Ventilen und Druckbehälter. M4 Mechanik: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; gekoppelt mit der Elektrik gelöst. M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: frei bewegliche Körper, Turbinen, Druck in Räumen (nur in Rohren und Behältern), platzende Rohre, Konvektion als Luftströmung, Wechselstrom, Logik.</p>
+      <p class="meta">M6 Integrierte Anlagen: Druck in geschlossenen Räumen, druckabhängiger Siedepunkt, Turbine für Dampf, Wasser und Luft, Wärmetauscher. M5 Rohre und Ebenen: Leitungen, Wellen, Rohre und Bauteile liegen hinter dem Material; Fluidnetz mit Druck, Durchfluss, Pumpe, Ventilen und Druckbehälter. M4 Mechanik: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; gekoppelt mit der Elektrik gelöst. M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: frei bewegliche Körper, platzende Kessel und Rohre, Konvektion als Luftströmung, Wechselstrom, Logik.</p>
     </div>
   </section>
 

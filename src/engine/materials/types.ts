@@ -72,6 +72,13 @@ export interface MaterialDefinition {
   paintTemperatureK?: number;
   /** Dichte für die Masse frisch gezeichneter Zellen (Standard: density). */
   paintDensity?: number;
+  /** Gase: spezifische Gaskonstante in J/(kg·K) (Expansionsarbeit, Siedekurve). */
+  gasConstant?: number;
+  /**
+   * Gase: Volumen in Zellen, das eine Zelle dieses Gases bei Umgebungsdruck und 20 °C einnähme
+   * (Standard 1). Bestimmt den Druck in geschlossenen Räumen.
+   */
+  gasVolume?: number;
   /** Kurze Beschreibung des Modellverhaltens für den Inspektor. */
   description: string;
 }

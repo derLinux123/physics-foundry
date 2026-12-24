@@ -8,6 +8,7 @@ import { cloneComponent, footprint, isFluidModel, kineticEnergy, ports, shaftSid
 import { stepMovement } from '../grid/movement';
 import { forCircle, forFloodRegion, forRect, forStroke, orthoRoute } from '../grid/shapes';
 import { wireSegment } from '../electric/wires';
+import { Rooms } from '../grid/rooms';
 import { WorldGrid, type GridSnapshot } from '../grid/world';
 import { stepCombustion } from '../materials/combustion';
 import { stepContactReactions } from '../materials/reactions';
@@ -70,10 +71,11 @@ export function getDefaultRegistry(): MaterialRegistry {
  *  2. Rasterbewegung (Schwerkraft, Dichte, Begrenzungen)
  *  3. lokale Kontaktreaktionen (datengetrieben)
  *  4. Verbrennung (Zündung, Wärmefreisetzung, Abbrand)
- *  5. Elektrik, Wellen und Pumpen gekoppelt lösen, Verlustwärme ins Raster, Batterien, Sicherungen,
+ *  5. geschlossene Räume: Gasdruck, Luftausgleich, Siedegleichgewicht
+ *  6. Elektrik, Wellen und Pumpen gekoppelt lösen, Verlustwärme ins Raster, Batterien, Sicherungen,
  *     Drehzahlen, Rohrinhalt bewegen
- *  6. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
- *  7. Telemetrie: Bestand, Masse, Energie
+ *  7. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
+ *  8. Telemetrie: Bestand, Masse, Energie
  */
 export class Simulation {
   readonly registry: MaterialRegistry;
@@ -96,6 +98,8 @@ export class Simulation {
   nextComponentId = 1;
   readonly electric: ElectricNetwork;
   readonly fluid: FluidNetwork;
+  /** Geschlossene Räume des Vordergrunds mit ihrem Gasdruck (abgeleitet). */
+  readonly rooms: Rooms;
   /** Winkelgeschwindigkeit je Wellenzelle (rad/s); 0 für alle anderen Zellen. */
   readonly shaftOmega: Float64Array;
   /** Hinweise aus Eingriffen (z. B. „Platz belegt“), von der UI abzuholen. */
@@ -128,7 +132,8 @@ export class Simulation {
     this.grids = [this.grid, this.el, this.mech, this.content];
     this.electric = new ElectricNetwork(this.grid.size);
     this.fluid = new FluidNetwork(this.grid.size);
-    this.world = { front: this.grid, el: this.el, mech: this.mech, content: this.content, reg: this.registry, tick: 0 };
+    this.rooms = new Rooms(this.grid.size);
+    this.world = { rooms: this.rooms, front: this.grid, el: this.el, mech: this.mech, content: this.content, reg: this.registry, tick: 0 };
     this.shaftOmega = new Float64Array(this.grid.size);
     this.grid.mass.fill(this.registry.paintMass[this.registry.airId]!);
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
@@ -220,6 +225,7 @@ export class Simulation {
     this.pending = [];
     for (const c of cmds) this.apply(c);
     // Messwerte sofort aktualisieren (ohne Zeitfortschritt, ohne Buchung).
+    this.measureRooms();
     this.solveElectric();
     this.updateTelemetry();
   }
@@ -232,10 +238,11 @@ export class Simulation {
     stepMovement(g, reg, this.rng, this.tick);
     stepContactReactions(g, reg, this.rng, this.tick, this.reactions);
     const comb = stepCombustion(g, reg, this.rng, this.reactions);
+    this.rooms.step(g, reg, this.ledger, this.reactions);
     this.stepElectric();
     this.refreshCells();
     const tech: TechThermal = { el: this.el, mech: this.mech, content: this.content, elCells: this.elCells, mechCells: this.mechCells, dE: this.techDE };
-    const cond = stepConduction(g, tech, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null }, this.reactions);
+    const cond = stepConduction(g, tech, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null, rooms: this.rooms, pipeBoil: (i) => this.fluid.boilingPointAt(reg, i) }, this.reactions);
     const l = this.ledger;
     l.chemicalReleased += comb.released;
     l.energyCombustion += comb.retained;
@@ -625,6 +632,11 @@ export class Simulation {
     this.markComponent(comp);
   }
 
+  /** Räume und Drücke neu bestimmen, ohne etwas zu ändern (nach Eingriffen und Laden). */
+  measureRooms(): void {
+    this.rooms.measure(this.grid, this.registry);
+  }
+
   /**
    * Löst Elektrik und Wellen (Topologie bei Bedarf neu), ohne Zeitfortschritt. Beim Verbinden
    * unterschiedlich schneller Wellen wird ihre Drehzahl ausgeglichen (siehe settleShafts).
@@ -715,7 +727,7 @@ export class Simulation {
     }
   }
 
-  /** Schritt 5: Netz lösen und Energieflüsse eines Ticks buchen. */
+  /** Schritt 6: Netz lösen und Energieflüsse eines Ticks buchen. */
   private stepElectric(): void {
     const g = this.el;
     const dt = MODEL.dtS;
@@ -887,7 +899,9 @@ export class Simulation {
     const l = this.ledger;
     const before = g.material[i]!;
     const e0 = cellEnergy(g, reg, i);
-    addEnergy(g, reg, i, g.mass[i]! * reg.heatCapacity[before]! * deltaK, null);
+    const room = g === this.grid ? this.rooms.at(i) : null;
+    const boil = room ? room.boilK : g === this.content ? this.fluid.boilingPointAt(reg, i) : undefined;
+    addEnergy(g, reg, i, g.mass[i]! * reg.heatCapacity[before]! * deltaK, null, boil, room !== null);
     const t = g.temperature[i]!;
     if (t > MODEL.maxTemperatureK) {
       g.temperature[i] = MODEL.maxTemperatureK;

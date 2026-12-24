@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.0] – 2026-12-24 – M6 Integrierte Anlagen (zur Abnahme)
+
+### Hinzugefügt
+- Druck in geschlossenen Räumen: ein gemeinsamer Druck je Raum aus Gasmenge, Temperatur und Gasvolumen. Offene Räume und alles, was den Weltrand berührt, stehen unter Umgebungsdruck.
+- Der Siedepunkt steigt mit dem Druck; heißes Druckwasser verdampft beim Entlasten teilweise.
+- Turbine: Druckgefälle und Durchfluss treiben eine Welle, mit Dampf, Wasser oder Luft. Dampf und Luft kühlen dabei um genau die abgegebene Arbeit ab.
+- Wärmetauscher mit zwei getrennten Rohrkreisen.
+- Warnung ab 10 bar Überdruck in einem Raum. Kessel platzen nicht.
+- Inspektor zeigt Raumdruck und Siedepunkt, die Rohransicht färbt und beschriftet geschlossene Räume.
+- Speicherformat v6 (v1–v5 werden weiter gelesen).
+
+### Geändert
+- Pumpen saugen höchstens bis 0,05 bar absolut (vorher unbegrenzt).
+- Dampf hat in Rohren einen höheren Widerstand, weil ein Dampfpaket real ein viel größeres Volumen hat.
+- In geschlossenen Räumen strömt an Rohrenden keine Umgebungsluft mehr nach; die vorhandene Luft dehnt sich aus oder wird verdichtet.
+
 ## [0.5.1] – 2026-12-23 – Bedienung
 
 ### Hinzugefügt

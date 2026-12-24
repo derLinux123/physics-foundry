@@ -6,6 +6,10 @@ export const PHASE_GRANULAR = 1;
 export const PHASE_LIQUID = 2;
 export const PHASE_GAS = 3;
 
+/** Stoff ist die flüssige bzw. gasförmige Seite eines Siedeübergangs (0 = keins von beiden). */
+export const BOIL_LIQUID = 1;
+export const BOIL_GAS = 2;
+
 const PHASE_CODE: Record<Phase, number> = { solid: 0, granular: 1, liquid: 2, gas: 3 };
 
 /** Kompilierte Kontaktregel mit aufgelösten IDs. */
@@ -66,6 +70,11 @@ export class MaterialRegistry {
   readonly shaft: Uint8Array;
   /** 1 = Rohr (Tag "pipe"), enthält ein Fluidpaket. */
   readonly pipe: Uint8Array;
+  /** BOIL_LIQUID, BOIL_GAS oder 0. */
+  readonly boil: Uint8Array;
+  readonly gasConstant: Float64Array;
+  /** Volumen je Zelle bei Umgebungsbedingungen (Zellen); 0 = kein Gas. */
+  readonly gasVolume: Float64Array;
   /** Zähigkeit relativ zu Wasser, für das Fluidnetz auf 0,1…100 begrenzt. */
   readonly relViscosity: Float64Array;
   readonly ignitionT: Float64Array;
@@ -106,6 +115,9 @@ export class MaterialRegistry {
     this.conductor = new Uint8Array(n);
     this.shaft = new Uint8Array(n);
     this.pipe = new Uint8Array(n);
+    this.boil = new Uint8Array(n);
+    this.gasConstant = new Float64Array(n);
+    this.gasVolume = new Float64Array(n);
     this.relViscosity = new Float64Array(n);
     this.ignitionT = new Float64Array(n).fill(Infinity);
     this.flameT = new Float64Array(n);
@@ -126,7 +138,14 @@ export class MaterialRegistry {
       this.conductor[m.id] = m.tags.includes('conductor') ? 1 : 0;
       this.shaft[m.id] = m.tags.includes('shaft') ? 1 : 0;
       this.pipe[m.id] = m.tags.includes('pipe') ? 1 : 0;
-      this.relViscosity[m.id] = Math.min(100, Math.max(0.1, (m.viscosity ?? (m.phase === 'gas' ? 1.8e-5 : 1e-3)) / 1e-3));
+      // Durchfluss zählt in Zellen: Ein Dampfpaket ist real viel größer als eine Zelle und strömt
+      // als entsprechend größerer Volumenstrom (paintDensity / density).
+      const bulk = (m.paintDensity ?? m.density) / m.density;
+      this.relViscosity[m.id] = Math.min(100, Math.max(0.1, ((m.viscosity ?? (m.phase === 'gas' ? 1.8e-5 : 1e-3)) / 1e-3) * bulk));
+      if (m.phase === 'gas') {
+        this.gasConstant[m.id] = m.gasConstant ?? 287;
+        this.gasVolume[m.id] = m.gasVolume ?? 1;
+      }
       const up = m.transitions?.above;
       if (up) {
         this.upT[m.id] = up.temperatureK;
@@ -143,6 +162,13 @@ export class MaterialRegistry {
         this.ignitionT[m.id] = m.combustion.ignitionTemperatureK;
         this.flameT[m.id] = m.combustion.flameTemperatureK;
         this.burnRate[m.id] = (m.chemicalEnergy ?? 0) / m.combustion.burnTicks;
+      }
+    }
+    for (let id = 0; id < n; id++) {
+      const up = this.upTo[id]!;
+      if (up >= 0 && this.phase[id] === PHASE_LIQUID && this.phase[up] === PHASE_GAS) {
+        this.boil[id] = BOIL_LIQUID;
+        this.boil[up] = BOIL_GAS;
       }
     }
     this.computeEnthalpyOffsets();

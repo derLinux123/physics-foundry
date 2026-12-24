@@ -172,6 +172,19 @@ export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolL
         { d: 'M15 5L17.6 2.8', w: 0.9, role: 'accent' },
         { d: 'M12.4 7H17.6', w: 0.6 },
       ];
+    case 'turbine':
+      return [
+        { d: 'M0 5H10M20 5H30', w: 2.2 },
+        { d: 'M15 -0.2V0.8M15 9.2V10.2', w: 2.2 },
+        { d: 'M10 3.6V6.4L20 9.2V0.8Z', w: 1 },
+        { d: 'M13 3.8V6.2M15 3.2V6.8M17 2.6V7.4', w: 0.8, role: 'accent' },
+      ];
+    case 'exchanger':
+      return [
+        { d: 'M0 7H30', w: 2 },
+        { d: 'M3 1.8H27V9.4H3Z', w: 0.9 },
+        { d: 'M5 -0.2V4L8.3 2.8L11.6 4.6L15 2.8L18.3 4.6L21.6 2.8L25 4V-0.2', w: 0.9, role: 'accent' },
+      ];
     case 'ground':
       return [
         { d: 'M5 0.5V4.5', w: 1 },
