@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boiler, RPM, turbineSet } from '../fixtures/plant';
+import { boiler, RPM, turbineSet, turnOn } from '../fixtures/plant';
 import { box, expectBooked, flow, line, makeSim, place, tank } from '../fixtures/scenes';
 
 describe('Turbine und Wärmetauscher', () => {
@@ -100,5 +100,42 @@ describe('Turbine und Wärmetauscher', () => {
     expect(guarded).toBeGreaterThan(30e3);
     expect(guarded).toBeLessThan(70e3);
     expect(run(false)).toBeGreaterThan(2e5);
+  });
+
+  it('Wärmetauscher kondensiert den Abdampf einer Turbine zum größten Teil; die Einstellung wirkt', () => {
+    const run = (transfer: number): { heat: number; water: number } => {
+      const sim = makeSim(116, 64);
+      boiler(sim, 3000, 10);
+      turbineSet(sim);
+      const x = place(sim, 'exchanger', 60, 22, 0, { transfer });
+      line(sim, 'pipe', [62, 22], [68, 22]);
+      tank(sim, 76, 112, 30, 60);
+      box(sim, 'water', 77, 34, 111, 59);
+      line(sim, 'pipe', [61, 21], [61, 16], [92, 16]);
+      place(sim, 'pump', 94, 16, 2, { displacement: 2 });
+      line(sim, 'pipe', [96, 16], [100, 16], [100, 56]);
+      line(sim, 'pipe', [59, 21], [59, 10], [109, 10], [109, 33]);
+      const drive = place(sim, 'drive', 94, 21, 1);
+      line(sim, 'shaft', [94, 17], [94, 19]);
+      turnOn(sim, drive);
+      sim.run(30 * 80);
+      const out = sim.grid.index(67, 22);
+      const [water, steam] = [sim.registry.id('water'), sim.registry.id('steam')];
+      let heat = 0;
+      let [w, d] = [0, 0];
+      for (let k = 0; k < 900; k++) {
+        sim.step();
+        heat += sim.fluid.exchanged.get(x)![0] / 900;
+        if (sim.content.material[out] === water) w++;
+        else if (sim.content.material[out] === steam) d++;
+      }
+      expectBooked(sim);
+      return { heat, water: w / Math.max(1, w + d) };
+    };
+    const strong = run(200);
+    const weak = run(5);
+    expect(strong.water).toBeGreaterThan(0.8);
+    expect(strong.heat).toBeGreaterThan(800);
+    expect(weak.heat).toBeLessThan(strong.heat * 0.6);
   });
 });

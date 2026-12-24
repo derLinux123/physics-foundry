@@ -10,6 +10,9 @@ import type { MaterialLedger } from '../telemetry/ledger';
 import { addEnergy, boilingPoint, cellEnergy, vaporFraction, vaporPressure, type ConversionTally } from '../thermal/energy';
 import { SparseSolver } from './sparse';
 
+/** Teilschritte je Tick für die Wärmeübertragung im Wärmetauscher. */
+const EXCHANGE_STEPS = 32;
+
 /** Zellvolumen in m³: Fluss 1 Zelle/Tick = VC / dt. */
 const VC = MODEL.cellVolumeM3;
 const PA = MODEL.ambientPa;
@@ -801,6 +804,8 @@ export class FluidNetwork {
   /**
    * Wärmetauscher: Der Inhalt der Rohrzellen an den vier Anschlüssen tauscht Wärme mit dem
    * Gehäuse. Beide Kreise bleiben stofflich getrennt; Wärme fließt nur von warm nach kalt.
+   * In Teilschritten, damit die Überschwing-Grenze je Paar nicht unter der eingestellten
+   * Übertragung liegt (eine Dampfzelle speichert fühlbar nur 2 J/K, latent aber 2,3 kJ).
    */
   private exchangeHeat(w: FluidWorld, tally: ConversionTally, dt: number): void {
     const { content, el, reg } = w;
@@ -809,21 +814,24 @@ export class FluidNetwork {
       const c = this.edges[es[0]!]!.comp!;
       const h = el.index(c.x, c.y);
       const flows = [0, 0];
-      es.forEach((k, side) => {
-        for (const node of [this.edges[k]!.a, this.edges[k]!.b]) {
-          const i = this.nodeCell[node]!;
-          if (i < 0 || c.broken) continue;
-          const dT = content.temperature[i]! - el.temperature[h]!;
-          const ci = content.mass[i]! * reg.heatCapacity[content.material[i]!]!;
-          const cj = el.mass[h]! * reg.heatCapacity[el.material[h]!]!;
-          const cap = (0.25 * ci * cj * Math.abs(dT)) / (ci + cj);
-          const j = Math.max(-cap, Math.min(cap, c.params.transfer! * dT * dt));
-          if (j === 0) continue;
-          addEnergy(content, reg, i, -j, tally, this.boilingPointAt(reg, i));
-          addEnergy(el, reg, h, j, tally);
-          flows[side]! += j / dt;
-        }
-      });
+      const sub = dt / EXCHANGE_STEPS;
+      for (let n = 0; n < EXCHANGE_STEPS && !c.broken; n++) {
+        es.forEach((k, side) => {
+          for (const node of [this.edges[k]!.a, this.edges[k]!.b]) {
+            const i = this.nodeCell[node]!;
+            if (i < 0) continue;
+            const dT = content.temperature[i]! - el.temperature[h]!;
+            const ci = content.mass[i]! * reg.heatCapacity[content.material[i]!]!;
+            const cj = el.mass[h]! * reg.heatCapacity[el.material[h]!]!;
+            const cap = (0.25 * ci * cj * Math.abs(dT)) / (ci + cj);
+            const j = Math.max(-cap, Math.min(cap, c.params.transfer! * dT * sub));
+            if (j === 0) continue;
+            addEnergy(content, reg, i, -j, tally, this.boilingPointAt(reg, i));
+            addEnergy(el, reg, h, j, tally);
+            flows[side]! += j / dt;
+          }
+        });
+      }
       this.exchanged.set(id, [flows[0]!, flows[1]!]);
     }
   }

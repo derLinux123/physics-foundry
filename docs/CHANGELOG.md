@@ -1,6 +1,11 @@
 # Changelog
 
-## [0.6.0] – 2026-12-24 – M6 Integrierte Anlagen (zur Abnahme)
+## [0.6.1] – 2026-12-24 – Wärmetauscher korrigiert
+
+### Behoben
+- Der Wärmetauscher übertrug bei Dampf nur einen Bruchteil der eingestellten Leistung, weil die Überschwing-Grenze zuerst griff. Er rechnet jetzt in 32 Teilschritten je Tick und kondensiert den Abdampf einer Turbine zum größten Teil.
+
+## [0.6.0] – 2026-12-24 – M6 Integrierte Anlagen (abgenommen)
 
 ### Hinzugefügt
 - Druck in geschlossenen Räumen: ein gemeinsamer Druck je Raum aus Gasmenge, Temperatur und Gasvolumen. Offene Räume und alles, was den Weltrand berührt, stehen unter Umgebungsdruck.

@@ -119,7 +119,7 @@ Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω �
 
 **Turbine.** q = k·Δp. k ist für Wasser einstellbar und wächst mit √(ρ₀·ρ)/ρ_Zelle für andere Stoffe. Nutzbare Leistung P: Wasser q·Δp; Gas (q/1 cm³)·m·x·c·T·(1 − (p₂/p₁)^(R/c)) mit Dampfanteil x. Wellenmoment 4·η·P/ω_L·(1 − ω/ω_L), nur bei Strömung von A nach B. Die Wellenarbeit wird bei Wasser vom Druckverlust, bei Gas von der Enthalpie des Pakets vor der Turbine abgezogen.
 
-**Wärmetauscher.** Je Anschluss P = G·(T_Rohrinhalt − T_Gehäuse), begrenzt wie ein Paarfluss.
+**Wärmetauscher.** Je Anschluss P = G·(T_Rohrinhalt − T_Gehäuse), gerechnet in 32 Teilschritten je Tick, jeder begrenzt wie ein Paarfluss.
 
 ## Kontaktregeln
 
