@@ -68,3 +68,51 @@ export function mean(sim: Simulation, ticks: number, f: () => number): number {
   }
   return s / ticks;
 }
+
+export function link(sim: Simulation, from: number, to: number, slot = 0, out = 0): void {
+  sim.enqueue({ kind: 'signal-link', from, out, to, slot });
+  sim.flushCommands();
+}
+
+/**
+ * Kreislauf mit eigener Regelung: Heizung schaltet nach Kesseldruck und Mindestfüllstand, die
+ * Speisepumpe nach Füllstand, ein Kühler mit Lüfter kondensiert den Abdampf in ein kleines Becken.
+ */
+export function automatedPlant(): { sim: Simulation; heater: number; pressure: number; level: number; drive: number; lamp: number; turbine: number; cooler: number } {
+  const sim = makeSim(96, 64);
+  const { supply, heater } = boiler(sim, 3000, 8);
+  const pressure = place(sim, 'pressuresensor', 14, 22);
+  const level = place(sim, 'levelsensor', 13, 34);
+  const pOk = place(sim, 'threshold', 14, 13, 0, { on: 3, off: 3.5 });
+  const enough = place(sim, 'threshold', 14, 8, 0, { on: 4, off: 3 });
+  const both = place(sim, 'logic', 6, 8);
+  link(sim, pressure, pOk);
+  link(sim, level, enough);
+  link(sim, pOk, both);
+  link(sim, enough, both);
+  link(sim, both, supply);
+  line(sim, 'pipe', [28, 22], [38, 22]);
+  const turbine = place(sim, 'turbine', 40, 22);
+  line(sim, 'pipe', [42, 22], [50, 22]);
+  const cooler = place(sim, 'cooler', 52, 22);
+  place(sim, 'supply', 52, 14, 0, { voltage: 12, currentLimit: 10 });
+  wire(sim, [54, 14], [56, 14], [56, 19], [52, 19], [52, 21]);
+  wire(sim, [50, 14], [47, 14], [47, 25], [52, 25], [52, 23]);
+  tank(sim, 60, 80, 24, 40);
+  box(sim, 'water', 61, 32, 79, 39);
+  line(sim, 'pipe', [54, 22], [70, 22], [70, 26]);
+  line(sim, 'pipe', [70, 37], [70, 50], [56, 50]);
+  place(sim, 'pump', 54, 50, 2, { displacement: 0.1, maxPressure: 1000 });
+  line(sim, 'pipe', [52, 50], [28, 50], [28, 33]);
+  const drive = place(sim, 'drive', 54, 55, 1, { rpm: 1500, stop: 1 });
+  line(sim, 'shaft', [54, 51], [54, 53]);
+  const low = place(sim, 'threshold', 40, 57, 0, { on: 7, off: 9 });
+  link(sim, level, low);
+  link(sim, low, drive);
+  place(sim, 'generator', 40, 28);
+  line(sim, 'shaft', [40, 23], [40, 27]);
+  const lamp = place(sim, 'lamp', 40, 34, 0, { ratedVoltage: 12, ratedPower: 100 });
+  wire(sim, [42, 28], [44, 28], [44, 34], [42, 34]);
+  wire(sim, [38, 28], [36, 28], [36, 34], [38, 34]);
+  return { sim, heater, pressure, level, drive, lamp, turbine, cooler };
+}

@@ -308,7 +308,7 @@ export class ElectricNetwork {
         if (def.model === 'source') {
           const mode = modes.get(c.id)!;
           const lim = c.params.currentLimit!;
-          const v = c.params.voltage!;
+          const v = c.params.voltage! * c.control;
           if (mode === 'cv' && Math.abs(r.i) > lim * (1 + 1e-9)) {
             modes.set(c.id, r.i > 0 ? 'cc+' : 'cc-');
             changed = true;
@@ -384,7 +384,8 @@ export class ElectricNetwork {
       else if (model === 'turbine') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: TURBINE_FRICTION, role: 'loss' });
       if (c.broken) continue;
       if (model === 'brake' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
-      else if (model === 'drive' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: v.rpm! * RPM, limit: v.maxTorque!, role: 'drive' });
+      else if (model === 'drive' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: v.rpm! * c.control * RPM, limit: v.maxTorque!, role: 'drive' });
+      else if (model === 'drive' && v.stop === 1) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.maxTorque!, role: 'loss' });
       else if (model === 'clutch' && c.closed && p !== q) out.push({ kind: 'F', comp, p, q, target: 0, limit: v.maxTorque!, role: 'clutch' });
       else if (model === 'mload') out.push({ kind: 'D', comp, p, d: v.ratedPower! / (v.ratedRpm! * RPM) ** 2 });
       else if (model === 'gear') out.push({ kind: 'Z', comp, p, q, n: v.ratio!, eff: v.efficiency! });
@@ -423,8 +424,13 @@ export class ElectricNetwork {
       }
       switch (def.model) {
         case 'source': {
+          if (c.inputs.length > 0 && !c.closed) {
+            // Vom Signal abgeschaltet: Ausgang getrennt, kein Kurzschluss mit 0 V
+            status.set(c.id, 'open');
+            break;
+          }
           const mode = modes.get(c.id) ?? 'cv';
-          if (mode === 'cv') branches.push({ kind: 'V', comp: c.id, a, b, v: p.voltage! });
+          if (mode === 'cv') branches.push({ kind: 'V', comp: c.id, a, b, v: p.voltage! * c.control });
           else branches.push({ kind: 'J', comp: c.id, a, b, j: mode === 'cc+' ? p.currentLimit! : -p.currentLimit! });
           status.set(c.id, mode === 'cv' ? 'ok' : 'current-limit');
           break;
@@ -443,6 +449,7 @@ export class ElectricNetwork {
           break;
         case 'lamp':
         case 'heater':
+        case 'cooler':
           branches.push({ kind: 'G', comp: c.id, a, b, g: p.ratedPower! / (p.ratedVoltage! * p.ratedVoltage!) });
           status.set(c.id, 'ok');
           break;

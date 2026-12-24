@@ -47,6 +47,8 @@ export class PointerController {
     private readonly camera: Camera,
     private readonly tool: ToolHandlers,
   ) {
+    // Kein nachgereichter Klick: Er träfe sonst Knöpfe des Inspektors, der sich gerade unter dem Finger öffnet
+    el.addEventListener('touchend', (e) => e.preventDefault(), { passive: false });
     el.addEventListener('pointerdown', this.onDown);
     el.addEventListener('pointermove', this.onMove);
     el.addEventListener('pointerup', this.onUp);

@@ -7,7 +7,8 @@ import type { Simulation } from '../engine/core/simulation';
 import { footprint, isFluidModel, ports, shaftSides, type PortKind, type Rotation } from '../engine/electric/types';
 import { RPM } from '../engine/electric/network';
 import { computeWireFlows, type WireFlows } from '../engine/electric/wires';
-import { formatFlow, formatPressure } from './format';
+import { formatFlow, formatPressure, formatSignal } from './format';
+import { signalOutputs } from '../engine/signal/network';
 import { symbolLayers } from './symbols';
 
 export type Preview =
@@ -22,6 +23,8 @@ export type Preview =
   | { kind: 'component'; key: string; x: number; y: number; rot: Rotation; valid: boolean; wires?: { cells: [number, number][]; blocked: boolean }[] }
   /** Verbinden-Werkzeug: geplante Zellen, Sperren durch Bauteile, Anschlussstatus der Enden. */
   | { kind: 'wire'; cells: [number, number][]; blocked: boolean; ends: [boolean, boolean]; color: readonly [number, number, number] }
+  /** Signalverbindung: von einer Quelle zum Finger bzw. zum Ziel. */
+  | { kind: 'signal'; from: [number, number][]; to: [number, number][] | null; x: number; y: number; ok: boolean }
   /** Zu entfernendes Leitungssegment (Zellindizes). */
   | { kind: 'segment'; cells: number[] };
 
@@ -29,7 +32,7 @@ export type Preview =
 export const DETAIL_ZOOM = 5;
 
 const FIRE_SHADES = 32;
-export type ViewMode = 'material' | 'temperature' | 'electric' | 'mechanic' | 'fluid';
+export type ViewMode = 'material' | 'temperature' | 'electric' | 'mechanic' | 'fluid' | 'signal';
 
 /** Farbskala der Druckansicht: −1 … 0 … +1 (relativ zu ±pmax). */
 export const PRESSURE_STOPS: readonly [number, readonly [number, number, number]][] = [
@@ -83,6 +86,8 @@ export class Renderer {
   viewMode: ViewMode = 'material';
   /** Beim Bauen von Technik wird der Vordergrund davor durchscheinend. */
   xray = false;
+  /** Signalverbindungen zeigen: alle (auch in der Signalansicht), nur die eines Bauteils (ID) oder keine. */
+  signals: 'all' | number | null = null;
   /** Größter Druckbetrag (Pa) der letzten Fluidansicht (für die Legende). */
   lastPmax = 0;
   /** Größter Potentialbetrag der letzten Elektrikansicht (für die Legende). */
@@ -160,12 +165,12 @@ export class Renderer {
     const T = grid.temperature;
     const air = this.registry.airId;
     const detail = camera.zoom >= DETAIL_ZOOM;
-    const technical = this.viewMode === 'electric' || this.viewMode === 'mechanic' || this.viewMode === 'fluid';
+    const technical = this.viewMode === 'electric' || this.viewMode === 'mechanic' || this.viewMode === 'fluid' || this.viewMode === 'signal';
     if (technical) {
       for (let i = 0; i < grid.size; i++) px[i] = mix(lut[(mat[i]! << 8) | variant[i]!]!, 0xff0a0c0f, 0.7);
       if (this.viewMode === 'electric') this.fillElectric(sim, !detail);
       else if (this.viewMode === 'fluid') this.fillFluid(sim, !detail);
-      else if (!detail) this.fillTech(sim, (i) => this.registry.shaft[sim.mech.material[i]!] === 1);
+      else if (this.viewMode === 'mechanic' && !detail) this.fillTech(sim, (i) => this.registry.shaft[sim.mech.material[i]!] === 1);
     } else if (this.viewMode === 'temperature') {
       const tl = this.tempLut;
       const ta = this.tempLutAir;
@@ -228,6 +233,7 @@ export class Renderer {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this.veil, o.x, o.y, grid.width * z, grid.height * z);
     }
+    this.drawSignals(sim, camera);
     this.drawComponents(sim, camera, now, true);
     this.drawRooms(sim, camera);
     // Weltgrenze (geschlossener Rand)
@@ -345,6 +351,92 @@ export class Renderer {
       ctx.fillText(text, p.x, p.y);
     }
     ctx.restore();
+  }
+
+  /**
+   * Signalverbindungen als dünne Pfeile von Bauteil zu Bauteil: Messwert blau, Schaltsignal
+   * grün (ein) oder grau (aus), rot gestrichelt ohne gültigen Wert.
+   */
+  private drawSignals(sim: Simulation, camera: Camera): void {
+    const show = this.viewMode === 'signal' ? 'all' : this.signals;
+    if (show === null) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const to of sim.components) {
+      for (const l of to.inputs) {
+        if (show !== 'all' && show !== to.id && show !== l.from) continue;
+        const from = sim.component(l.from);
+        if (!from) continue;
+        const fromDef = sim.catalog.def(from.key);
+        const v = from.signals[l.out] ?? null;
+        const kind = signalOutputs(fromDef)[l.out]?.kind;
+        const color = v === null ? '#ff6b6b' : kind === 'value' ? '#6cb2ff' : v > 0 ? '#5fd38d' : '#8b95a1';
+        const a = this.cellRect(camera, footprint(fromDef, from));
+        const b = this.cellRect(camera, footprint(sim.catalog.def(to.key), to));
+        this.drawArrow(a, b, color, v === null);
+      }
+    }
+    ctx.restore();
+  }
+
+  private cellRect(camera: Camera, cells: [number, number][]): { x: number; y: number; hw: number; hh: number } {
+    const xs = cells.map((c) => c[0]);
+    const ys = cells.map((c) => c[1]);
+    const a = camera.worldToScreen(Math.min(...xs), Math.min(...ys));
+    const b = camera.worldToScreen(Math.max(...xs) + 1, Math.max(...ys) + 1);
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, hw: (b.x - a.x) / 2, hh: (b.y - a.y) / 2 };
+  }
+
+  /** Pfeil zwischen den Rändern zweier Rechtecke, mit dunklem Saum. */
+  private drawArrow(a: { x: number; y: number; hw: number; hh: number }, b: { x: number; y: number; hw: number; hh: number }, color: string, dashed: boolean): void {
+    const ctx = this.ctx;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) {
+      // Rückkopplung auf sich selbst: kleine Schleife über dem Bauteil
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(a.x, a.y - a.hh, Math.max(5, a.hh), Math.PI, 0);
+      ctx.stroke();
+      return;
+    }
+    const edge = (r: { hw: number; hh: number }): number => Math.min(dx === 0 ? Infinity : r.hw / Math.abs(dx), dy === 0 ? Infinity : r.hh / Math.abs(dy));
+    const s = edge(a);
+    const e = 1 - edge(b);
+    if (e <= s) return;
+    const x0 = a.x + dx * s;
+    const y0 = a.y + dy * s;
+    const x1 = a.x + dx * e;
+    const y1 = a.y + dy * e;
+    const ux = dx / len;
+    const uy = dy / len;
+    const h = 8;
+    const line = new Path2D();
+    line.moveTo(x0, y0);
+    line.lineTo(x1 - ux * h * 0.7, y1 - uy * h * 0.7);
+    const head = new Path2D();
+    head.moveTo(x1, y1);
+    head.lineTo(x1 - ux * h - uy * h * 0.55, y1 - uy * h + ux * h * 0.55);
+    head.lineTo(x1 - ux * h + uy * h * 0.55, y1 - uy * h - ux * h * 0.55);
+    head.closePath();
+    ctx.strokeStyle = 'rgba(8,10,13,0.85)';
+    ctx.lineWidth = 4.5;
+    ctx.setLineDash([]);
+    ctx.stroke(line);
+    ctx.lineWidth = 3;
+    ctx.stroke(head);
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash(dashed ? [6, 5] : []);
+    ctx.stroke(line);
+    ctx.setLineDash([]);
+    ctx.fill(head);
+    ctx.beginPath();
+    ctx.arc(x0, y0, 3, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   private pressureColor(sim: Simulation, node: number): [number, number, number] {
@@ -810,6 +902,8 @@ export class Renderer {
         if (def.model === 'lamp') accent = lit > 0.02 ? `rgb(255,${(200 + 50 * lit) | 0},${(90 + 120 * lit) | 0})` : '#a89a70';
         if (def.model === 'heater') accent = `rgb(${(170 + 85 * hot) | 0},${(120 - 60 * hot) | 0},${(90 - 50 * hot) | 0})`;
         if (def.model === 'source' || def.model === 'battery') accent = '#ff9a7a';
+        if (def.model === 'cooler') accent = !c.broken && Math.abs(res?.u ?? 0) > 0.05 * c.params.ratedVoltage! ? '#7fd4ff' : '#7a8794';
+        if (def.category === 'signal' && signalOutputs(def)[0]!.kind === 'logic') accent = (c.signals[0] ?? 0) > 0 ? '#5fd38d' : '#8b95a1';
         for (const l of symbolLayers(def.model, { closed: c.closed, blown: c.blown, letter: def.symbol })) {
           const col = l.role === 'accent' ? accent : line;
           const p = new Path2D(l.d);
@@ -894,6 +988,7 @@ export class Renderer {
       else if (fl && fluidView) label = formatFlow(fl.q);
       else if (def.model === 'voltmeter') label = res && res.reading !== null ? `${fmt(res.reading)} V` : '— V';
       else if (def.model === 'ammeter') label = res && res.reading !== null && res.status !== 'invalid' ? `${fmt(res.reading)} A` : '— A';
+      else if (def.category === 'signal' && (this.viewMode === 'signal' || def.length === 1)) label = c.broken ? '⚠' : formatSignal(c.signals[0], signalOutputs(def)[0]!);
       else if (mechView && res && shaftSides(def.model) > 0) {
         const n = c.omega.map((w) => `${Math.round(w / RPM)}`);
         label = res.status === 'invalid' ? '⚠' : `${shaftSides(def.model) === 2 ? n.join('→') : n[0]!} U/min`;
@@ -997,6 +1092,22 @@ export class Renderer {
           ctx.arc(s.x, s.y, Math.max(3, z * 0.35), 0, Math.PI * 2);
           ctx.fill();
         });
+        break;
+      }
+      case 'signal': {
+        const s = camera.worldToScreen(p.x + 0.5, p.y + 0.5);
+        const b = p.to ? this.cellRect(camera, p.to) : { x: s.x, y: s.y, hw: 0, hh: 0 };
+        const color = p.to && !p.ok ? '#ff6b6b' : '#ffffff';
+        ctx.setLineDash([]);
+        const a = this.cellRect(camera, p.from);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#4fb3ff';
+        ctx.strokeRect(a.x - a.hw - 3, a.y - a.hh - 3, 2 * a.hw + 6, 2 * a.hh + 6);
+        if (p.to) {
+          ctx.strokeStyle = p.ok ? '#5fd38d' : '#ff6b6b';
+          ctx.strokeRect(b.x - b.hw - 3, b.y - b.hh - 3, 2 * b.hw + 6, 2 * b.hh + 6);
+        }
+        if (Math.hypot(b.x - a.x, b.y - a.y) > 1) this.drawArrow(a, b, color, false);
         break;
       }
       case 'segment': {

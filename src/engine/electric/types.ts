@@ -6,7 +6,30 @@
  */
 
 /** Physikalisches Modell eines Bauteils. */
-export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | MechanicModel | FluidModel;
+export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | MechanicModel | FluidModel | SignalModel;
+
+/** Sensoren und Logik (M7), ohne Strom- oder Rohranschluss. */
+export type SignalModel =
+  | 'tempsensor'
+  | 'pressuresensor'
+  | 'levelsensor'
+  /** Schaltet zwischen zwei Schwellen (Hysterese). */
+  | 'threshold'
+  /** Stufenloser PI-Regler. */
+  | 'pi'
+  | 'logic'
+  /** Merkt sich Setzen und Zurücksetzen (Flip-Flop). */
+  | 'latch'
+  | 'timer'
+  | 'counter'
+  | 'handswitch';
+
+/** Signalverbindung: Ausgang out des Bauteils from auf Eingang slot. */
+export interface SignalLink {
+  from: number;
+  out: number;
+  slot: number;
+}
 
 /** Mechanische bzw. elektromechanische Modelle (M4). */
 export type MechanicModel =
@@ -40,7 +63,9 @@ export type FluidModel =
   /** Turbine: Druckgefälle und Durchfluss treiben eine Welle. */
   | 'turbine'
   /** Zwei getrennte Rohrkreise mit Wärmeübergang über das Gehäuse. */
-  | 'exchanger';
+  | 'exchanger'
+  /** Rohrkühler mit elektrischem Lüfter, gibt Wärme an die Umgebung ab. */
+  | 'cooler';
 
 /** Inhalt einer Zelle, wenn er sich in Rohrnetz oder Behälter befindet. */
 export interface Parcel {
@@ -75,6 +100,8 @@ export interface ParamSpec {
   min: number;
   max: number;
   default: number;
+  /** Auswahl statt Zahl: Beschriftungen der Werte 0, 1, 2 … */
+  options?: readonly string[];
 }
 
 export interface ComponentDefinition {
@@ -84,7 +111,7 @@ export interface ComponentDefinition {
   /** Länge in Zellen: 3 (zwei Ports an den Enden) oder 1 (Masse, ein Port in alle Richtungen). */
   length: 1 | 3;
   params: readonly ParamSpec[];
-  category: 'electric' | 'mechanic' | 'fluid';
+  category: 'electric' | 'mechanic' | 'fluid' | 'signal';
   /** Beschriftung des Ein/Aus-Knopfs: [einschalten, ausschalten]; fehlt = nicht schaltbar. */
   toggle?: readonly [string, string];
   /** Schaltzustand beim Platzieren (Standard: aus). */
@@ -123,6 +150,16 @@ export interface ComponentInstance {
   omega: [number, number];
   /** Druckbehälter: gespeicherte Pakete in der Reihenfolge des Einströmens. */
   parcels: Parcel[];
+  /** Verbundene Signalquellen. */
+  inputs: SignalLink[];
+  /** Aktueller Wert je Signalausgang; null = kein gültiger Wert. */
+  signals: (number | null)[];
+  /** Stellwert 0 … 1 eines stufenlos gesteuerten Aktors; 1 ohne Steuerung. */
+  control: number;
+  /** Gedächtnis von Logikbauteilen (Schaltzustand, Zähler, Integral). */
+  mem: [number, number];
+  /** Signalausgänge, die der Schreiber aufzeichnet. */
+  record: number[];
 }
 
 export type ComponentStatus =
@@ -177,7 +214,7 @@ export function kineticEnergy(def: ComponentDefinition, c: ComponentInstance): n
 }
 
 export function cloneComponent(c: ComponentInstance): ComponentInstance {
-  return { ...c, params: { ...c.params }, omega: [c.omega[0], c.omega[1]], parcels: c.parcels.map((p) => ({ ...p })) };
+  return { ...c, params: { ...c.params }, omega: [c.omega[0], c.omega[1]], parcels: c.parcels.map((p) => ({ ...p })), inputs: c.inputs.map((l) => ({ ...l })), signals: [...c.signals], mem: [c.mem[0], c.mem[1]], record: [...c.record] };
 }
 
 const DIRS: readonly (readonly [number, number])[] = [
@@ -222,7 +259,7 @@ export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
 }
 
 export function isFluidModel(model: ElectricModel): model is FluidModel {
-  return model === 'pump' || model === 'valve' || model === 'checkvalve' || model === 'relief' || model === 'tank' || model === 'pipegauge' || model === 'turbine' || model === 'exchanger';
+  return model === 'pump' || model === 'valve' || model === 'checkvalve' || model === 'relief' || model === 'tank' || model === 'pipegauge' || model === 'turbine' || model === 'exchanger' || model === 'cooler';
 }
 
 export interface PortGeometry {
@@ -237,9 +274,11 @@ export interface PortGeometry {
  * Wärmetauscher: zweiter Rohrkreis mit beiden Anschlüssen auf derselben Seite (Index 2 und 3), damit
  * sich die Rohre beider Kreise nicht kreuzen müssen.
  * Maschine, Pumpe und Turbine: zusätzlich zwei Wellenenden quer zur Mitte (Index 2 und 3, durchgehende Welle).
+ * Kühler: zwei elektrische Anschlüsse quer zur Mitte für den Lüfter (Index 2 und 3). Signalbauteile haben keine Ports.
  * Ports: zweipolig A (Index 0) und B (Index 1); Masse: ein Port, verbunden in alle vier Richtungen.
  */
 export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: Rotation }): PortGeometry[] {
+  if (def.category === 'signal') return [];
   if (def.length === 1) {
     return [
       {
@@ -258,6 +297,9 @@ export function ports(def: ComponentDefinition, c: { x: number; y: number; rot: 
   ];
   if (cross) {
     out.push({ kind: 'mech', cell: [c.x, c.y], outward: [[c.x + dy, c.y - dx]] }, { kind: 'mech', cell: [c.x, c.y], outward: [[c.x - dy, c.y + dx]] });
+  }
+  if (def.model === 'cooler') {
+    out.push({ kind: 'el', cell: [c.x, c.y], outward: [[c.x + dy, c.y - dx]] }, { kind: 'el', cell: [c.x, c.y], outward: [[c.x - dy, c.y + dx]] });
   }
   if (def.model === 'exchanger') {
     for (const s of [-1, 1]) {

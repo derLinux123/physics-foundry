@@ -5,7 +5,7 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 
 > **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
 
-## Stand: M6 – Integrierte Anlagen (abgenommen)
+## Stand: M7 – Automation (wartet auf Abnahme)
 
 | Bereich | Stand |
 |---|---|
@@ -16,7 +16,8 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 | M4 Mechanik | ✅ abgenommen: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Last; mit der Elektrik gekoppelt |
 | M5 Fluidnetz | ✅ abgenommen: Rohre mit Druck und Durchfluss, Pumpe, Ventile, Druckbehälter, Messgerät; Leitungen, Wellen, Rohre und Bauteile liegen in eigenen Ebenen hinter dem Material |
 | M6 Integrierte Anlagen | ✅ abgenommen: Druck in geschlossenen Räumen, Turbine, Wärmetauscher |
-| M7–M9 | ⏳ nicht begonnen (Automation …) |
+| M7 Automation | 🔎 wartet auf Abnahme: Sensoren, Schaltlogik, Regler, Diagramm, Kühler mit Lüfter |
+| M8–M9 | ⏳ nicht begonnen |
 
 Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
 

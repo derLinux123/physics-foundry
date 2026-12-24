@@ -1,6 +1,6 @@
 # Architektur
 
-Stand M5. DOM-freier Simulationskern mit Wärmefeld und Netzen (Elektrik, Wellen, Fluid); Signallogik folgt mit M7.
+Stand M7. DOM-freier Simulationskern mit Wärmefeld und Netzen (Elektrik, Wellen, Fluid) und Signallogik.
 
 ## Schichten
 
@@ -22,7 +22,8 @@ src/
     electric/             Bauteile, Elektrik und Wellen (MNA), Leitungssegmente
     fluid/                Fluidnetz: dünn besetzter Löser, Druck/Durchfluss, Pakettransport
     thermal/              Enthalpie, Wärmeleitung über alle Ebenen
-    telemetry/            Bilanzen
+    signal/               Verbindungen, Logik, Messwerte
+    telemetry/            Bilanzen, Aufzeichnung
     serialization/        versioniertes Speicherformat
   content/materials/      datengetriebener Materialkatalog und Reaktionsregeln
 ```
@@ -63,7 +64,7 @@ Vier gleich große `WorldGrid`s in `Simulation`: `grid` (Vordergrund, immer voll
 7. Wärmeleitung und Phasenwechsel (`thermal/conduction.ts`, `thermal/energy.ts`), optional Randaustausch – §4.4/6+7
 8. Bestand, Masse, Energie zählen; Bilanz fortschreiben – §4.4/8
 
-Stufe 4 der Bible (Signale) folgt mit M7.
+Stufe 4 der Bible (Signale): `stepSignals` (`signal/network.ts`) läuft direkt nach den Befehlen, `sampleSignals` und `recorder.sample` am Tickende.
 
 ## Elektrik (M3)
 
@@ -91,6 +92,10 @@ Stoff existiert nur in `content`, in den Paketen der Druckbehälter und im Vorde
 
 Turbinen gehen wie Pumpen über `PumpCoupling` in das gemeinsame Gleichungssystem ein (Moment als lineare Funktion der eigenen Drehzahl).
 
+## Signale (M7)
+
+Verbindungen liegen als `inputs` im Zielbauteil, Ausgänge als `signals`, interne Zustände als `mem`. Alles davon wird gespeichert, damit ein geladener Stand bitgleich weiterläuft. Signale transportieren keine Energie und greifen nur über `control` in die Netze ein. Der `Recorder` ist reine Anzeige: Gespeichert wird nur die Auswahl der Messwerte, nicht der Verlauf.
+
 ## Externe Eingriffe
 
 Eingaben erzeugen `WorldCommand`-Objekte mit Material-*Schlüsseln* statt IDs. Sie werden am Tickbeginn bzw. im Pausenzustand sofort in Reihenfolge angewendet. Dadurch ist ein Lauf aus (Seed, Befehlsfolge mit Tick) vollständig reproduzierbar. Jede Zelländerung durch Werkzeuge wird in `ledger.external` gebucht; Undo/Redo als Bestandsdifferenz.
@@ -111,7 +116,7 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Speicherung
 
-`SaveFileV6` (v1–v5 werden gelesen; v6 führt Turbine und Wärmetauscher ein, das Format ist sonst wie v5; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
+`SaveFileV7` (v1–v6 werden gelesen; v7 ergänzt Signalverbindungen und -zustände, v6 führt Turbine und Wärmetauscher ein, das Format ist sonst wie v5; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
 
 IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo, Ansicht, Randaustausch für neue Welten) in `localStorage`.
 

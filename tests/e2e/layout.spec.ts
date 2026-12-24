@@ -25,7 +25,7 @@ test.describe('T17 – Oberfläche vollständig erreichbar', () => {
       await expect(btn).toHaveClass(/active/);
     }
     // Jedes Material ist erreichbar und auswählbar.
-    const keys = await page.locator('.swatch').evaluateAll((els) => els.map((e) => ((e as HTMLElement).dataset.material ? `[data-material="${(e as HTMLElement).dataset.material}"]` : `[data-component="${(e as HTMLElement).dataset.component}"]`)));
+    const keys = await page.locator('.swatch').evaluateAll((els) => els.map((e) => ('signalWire' in (e as HTMLElement).dataset ? '[data-signal-wire]' : (e as HTMLElement).dataset.material ? `[data-material="${(e as HTMLElement).dataset.material}"]` : `[data-component="${(e as HTMLElement).dataset.component}"]`)));
     expect(keys.length).toBeGreaterThan(40);
     for (const k of keys) {
       await select(page, `.swatch${k}`);

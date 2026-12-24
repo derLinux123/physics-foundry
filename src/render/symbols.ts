@@ -185,6 +185,68 @@ export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolL
         { d: 'M3 1.8H27V9.4H3Z', w: 0.9 },
         { d: 'M5 -0.2V4L8.3 2.8L11.6 4.6L15 2.8L18.3 4.6L21.6 2.8L25 4V-0.2', w: 0.9, role: 'accent' },
       ];
+    case 'cooler':
+      return [
+        { d: 'M0 5H30', w: 2.2 },
+        { d: 'M5 1.4V8.6M7.5 1.4V8.6M22.5 1.4V8.6M25 1.4V8.6', w: 0.9 },
+        { d: 'M15 5C12.4 3.6 12.6 1 15 0.6C16.6 1.6 16.2 3.8 15 5C17.6 6.4 17.4 9 15 9.4C13.4 8.4 13.8 6.2 15 5M15 5C16.4 2.4 19 2.6 19.4 5C18.4 6.6 16.2 6.2 15 5C13.6 7.6 11 7.4 10.6 5C11.6 3.4 13.8 3.8 15 5', w: 0.8, role: 'accent' },
+      ];
+    case 'tempsensor':
+      return [
+        { d: 'M3.8 6V2.2A1.2 1.2 0 0 1 6.2 2.2V6A2 2 0 1 1 3.8 6Z', w: 0.8 },
+        { d: 'M5 3.4V7.4', w: 1.2, role: 'accent' },
+      ];
+    case 'pressuresensor':
+      return [
+        { d: 'M1.4 5a3.6 3.6 0 1 0 7.2 0a3.6 3.6 0 1 0 -7.2 0', w: 0.8 },
+        { d: 'M5 5L7.2 2.8', w: 1.1, role: 'accent' },
+      ];
+    case 'levelsensor':
+      return [
+        { d: 'M2 1.2V8.8H8V1.2', w: 0.9 },
+        { d: 'M2.6 4.6Q3.8 3.6 5 4.6T7.4 4.6V8.2H2.6Z', w: 0, fill: true, role: 'accent' },
+      ];
+    case 'threshold':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M8 7.4H17V2.6H22M13 7.4V2.6H17', w: 1, role: 'accent' },
+      ];
+    case 'pi':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M7 7.6V5.4L18 2.4H23', w: 1, role: 'accent' },
+        { d: 'M7 2.4H23', w: 0.4 },
+      ];
+    case 'logic':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M5 3.4H11M5 6.6H11M19 5H25', w: 0.8 },
+        { d: 'M11 2.2H15A2.8 2.8 0 0 1 15 7.8H11Z', w: 1, role: 'accent' },
+      ];
+    case 'latch':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M15 0.8V9.2', w: 0.6 },
+        { d: 'M11 3H8V5H11V7H8M19 7V3H21.6A1 1 0 0 1 21.6 5H19M21 5L22.4 7', w: 0.9, role: 'accent' },
+      ];
+    case 'timer':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M12 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0', w: 0.8 },
+        { d: 'M15 3V5L16.6 6', w: 0.9, role: 'accent' },
+      ];
+    case 'counter':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M8 2.8V7.2M10.5 2.8V7.2M13 2.8V7.2M15.5 2.8V7.2M6.5 6.6L17 3.4', w: 0.9, role: 'accent' },
+        { d: 'M20 5H24M22 3V7', w: 0.8 },
+      ];
+    case 'handswitch':
+      return [
+        { d: 'M4 0.8H26A2 2 0 0 1 28 2.8V7.2A2 2 0 0 1 26 9.2H4A2 2 0 0 1 2 7.2V2.8A2 2 0 0 1 4 0.8Z', w: 0.8 },
+        { d: 'M10 3H20A2 2 0 0 1 20 7H10A2 2 0 0 1 10 3Z', w: 0.7 },
+        { d: s.closed ? 'M18.4 5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0' : 'M8.4 5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0', w: 0, fill: true, role: 'accent' },
+      ];
     case 'ground':
       return [
         { d: 'M5 0.5V4.5', w: 1 },

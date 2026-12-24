@@ -109,6 +109,7 @@ export function computeWireFlows(g: WorldGrid, reg: MaterialRegistry, net: Elect
     }
     ps.forEach((p, k) => {
       if (p.kind !== 'el') return;
+      const first = ps.findIndex((q) => q.kind === 'el');
       const [ox, oy] = p.outward[0]!;
       if (ox < 0 || oy < 0 || ox >= W || oy >= H) return;
       const o = oy * W + ox;
@@ -118,7 +119,7 @@ export function computeWireFlows(g: WorldGrid, reg: MaterialRegistry, net: Elect
         return;
       }
       // Strom fließt am Port A in das Bauteil hinein (i von A nach B), am Port B heraus.
-      const intoComp = k === 0 ? r.i : -r.i;
+      const intoComp = k === first ? r.i : -r.i;
       known.set(o, (known.get(o) ?? 0) - intoComp);
       const list = portAt.get(o) ?? [];
       list.push({ comp: c.id, port: k, current: intoComp });

@@ -20,7 +20,7 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | T12 | Zwei Volumen über Widerstand | M5 | ✅ | `fluid.test.ts` (Becken gleichen sich aus, Drosselventil, Bestand unverändert) |
 | T13 | Gekoppelte Dampf-/Turbinen-/Generatoranlage | M6 | ✅ | `tests/integration/plant.test.ts` (geschlossener Kreislauf Kessel → Turbine → Wärmetauscher → Pumpe, Lampe leuchtet, Wassermenge konstant, Energie und Masse bilanziert) |
 | T14 | Wärmequelle abschalten | M6 | ✅ | `plant.test.ts` (läuft aus gespeichertem Dampf weiter und kommt zum Stillstand) |
-| T15 | Hystereseregelung | M7 | ⏳ | |
+| T15 | Hystereseregelung | M7 | ✅ | `tests/integration/signal.test.ts` (Temperatur, Druck, Füllstand), `tests/integration/automation.test.ts` (geregelter Kreislauf) |
 | T16 | Speichern, Laden, weiterrechnen | M1 | ✅ | `tests/integration/determinism.test.ts` (bitgleich zu ununterbrochenem Lauf); mit Bauteilen in `electric.test.ts` |
 | T17 | iPhone Hoch-/Querformat | M0 | 🟡 ✅ emuliert, 👤 echtes Gerät offen | `tests/e2e/layout.spec.ts` (402×874, 874×402, 360×640, iPad, Desktop) |
 | T18 | Zwei-Finger-Geste | M0 | 🟡 ✅ emuliert (CDP-Touch), 👤 echtes Gerät offen | `tests/e2e/gesture.spec.ts` |
@@ -50,6 +50,9 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | Fluidnetz | `tests/integration/fluid.test.ts` | dünn besetzter Löser gegen Zufallsnetze, Steigrohr, freier Auslauf ohne Aufstauen, versperrte und gefrorene Rohre, Pumpe über Drehzahl, defekte Pumpe, Hydromotor, geschlossener Kreislauf, Rückschlag- und Überdruckventil, Druckbehälter (Füllen, Halten, Abgeben, Entfernen, Undo), ruhende Säule = ρ·g·h, Speichern bitgleich, 25 Zufallsnetze bilanziert |
 | Räume | `tests/integration/rooms.test.ts` | Raumsuche gegen Flutfüllung (60 Zufallswelten), Siedekurve, Kessel zu/offen, Nachverdampfung beim Öffnen, Lampe im Raum, Luftverdichtung durch Pumpe zwischen isotherm und adiabat |
 | Turbine | `tests/integration/turbine.test.ts` | ohne Druck und falsch herum wirkungslos, Wasserkraft ≤ q·Δp, Heißluft gegen Dampf, Wärmetauscher, Überdruckventil |
+| Signale | `tests/integration/signal.test.ts` | Hysterese, Logik, Zeitglied, PI-Regler, abgelehnte Verbindungen, fehlendes Signal, Kühler mit und ohne Lüfter, Speichern/Laden |
+| Geregelter Kreislauf | `tests/integration/automation.test.ts` | Druck, Füllstand und Lampe bleiben im Rahmen, keine überhitzten Rohrzellen, Bilanz geschlossen |
+| E2E Steuerung | `tests/e2e/signal.spec.ts` | Signalleitung ziehen und antippen, ungeeignete Verbindung abgelehnt, Diagramm |
 | E2E Anlagen | `tests/e2e/plant.spec.ts` | Kessel zeichnen, Raum und Druck im Inspektor, Fluidansicht, Turbine und Wärmetauscher platzieren und öffnen |
 | Ebenen | `tests/integration/layers.test.ts` | Kabel durch Kesselwand, Strom nur in der Technik, Radierer je Ebene, unpassende Ebenen, Heizelement hinter Wasser, Rohrinhalt erwärmt Wasser, Umwandlung v4 → v5, ungültige v5-Dateien |
 | E2E Bedienung | `tests/e2e/controls.spec.ts` | alle Werkzeuge und Kacheln ohne Scrollen sichtbar und unbeschnitten, Welt springt beim Reiterwechsel nicht, Hand öffnet Bauteil und Leitung, Ziehen öffnet nichts, Mausrad scrollt Menü und Dock |

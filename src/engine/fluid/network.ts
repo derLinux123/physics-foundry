@@ -12,6 +12,11 @@ import { SparseSolver } from './sparse';
 
 /** Teilschritte je Tick für die Wärmeübertragung im Wärmetauscher. */
 const EXCHANGE_STEPS = 32;
+/** Kühler: Übertragung vom Rohrinhalt ans Gehäuse je Anschluss und Abgabe ohne Lüfter (W/K). */
+const COOLER_TRANSFER = 200;
+const COOLER_PASSIVE = 2;
+/** Höchste wirksame Lüfterdrehzahl relativ zur Nennspannung. */
+const MAX_FAN = 1.5;
 
 /** Zellvolumen in m³: Fluss 1 Zelle/Tick = VC / dt. */
 const VC = MODEL.cellVolumeM3;
@@ -23,6 +28,8 @@ const MAX_BUBBLE = 3;
 /** Umkreis (Zellen), in dem ausströmender Stoff zuerst nach freiem Platz sucht. */
 const NEAR_CELLS = 24;
 const MAX_ITERATIONS = 40;
+/** Höchstens so viele Zellen Rückstand holt eine Öffnung nach, vor der gerade kein Gas lag. */
+const MAX_WAITING = 4;
 /** Kleinster absoluter Druck, bis zu dem Pumpen saugen und Turbinen entspannen (Pa). */
 const MIN_SUCTION = 0.05 * PA;
 
@@ -35,6 +42,7 @@ const enum K {
   Tank,
   Turbine,
   Exchanger,
+  Cooler,
 }
 
 interface Edge {
@@ -106,6 +114,10 @@ export class FluidNetwork {
   readonly results = new Map<number, FluidResult>();
   /** Wärmetauscher: im letzten Tick von Kreis 1 bzw. 2 ans Gehäuse abgegebene Leistung (W). */
   readonly exchanged = new Map<number, [number, number]>();
+  /** Kühler: an die Umgebung abgegebene Leistung (W). */
+  readonly cooled = new Map<number, number>();
+  /** Kühler: Lüfterdrehzahl relativ zur Nennspannung. */
+  private fan = new Map<number, number>();
   /**
    * Turbinen: Wellenleistung gemittelt über einige Sekunden (W), nur für die Anzeige. Dampf und
    * Restluft strömen paketweise, der Momentanwert springt deshalb.
@@ -410,7 +422,7 @@ export class FluidNetwork {
           D[k] = c.broken ? 0 : (p.displacement! * 1e-6) / (2 * Math.PI);
           r = (p.maxPressure! * 1e3) / ((p.displacement! * 1e-6) / (2 * Math.PI) * wr);
         } else if (e.kind === K.Valve && c.key === 'valve') {
-          const o = c.closed ? p.opening! / 100 : 0;
+          const o = c.closed ? (p.opening! / 100) * c.control : 0;
           r = o > 0 ? r / (o * o) : Infinity;
         } else if (e.kind === K.Check) diode[k] = 1;
         else if (e.kind === K.Relief) {
@@ -703,7 +715,10 @@ export class FluidNetwork {
     this.tanks.forEach((t, k) => (this.qTank[k] = this.gTank[k]! * (p[t.node]! - this.pTank[k]!)));
     this.markUndetermined(p);
     this.nodeP = p;
+    this.fan.clear();
     for (const [id, es] of this.compEdges) {
+      const comp = this.edges[es[0]!]!.comp!;
+      if (this.edges[es[0]!]!.kind === K.Cooler) this.fan.set(id, Math.min(MAX_FAN, Math.abs(el.results.get(id)?.u ?? 0) / comp.params.ratedVoltage!));
       const a = p[this.edges[es[0]!]!.a]!;
       const b = p[this.edges[es[es.length - 1]!]!.b]!;
       const tank = this.edges[es[0]!]!.kind === K.Tank ? p[this.edges[es[0]!]!.b]! : null;
@@ -746,6 +761,8 @@ export class FluidNetwork {
     let heat = 0;
     const warm = (gr: WorldGrid, i: number, j: number): void => {
       if (j === 0) return;
+      // Fast leere Rohrzelle (aus einem dichten Raum gesaugt): Die Reibungswärme bleibt in der Wand
+      if (gr === content && content.mass[i]! < 1e-3 * reg.paintMass[reg.airId]!) gr = w.mech;
       addEnergy(gr, reg, i, j, tally, gr === content ? this.boilingPointAt(reg, i) : undefined);
       heat += j;
     };
@@ -787,7 +804,7 @@ export class FluidNetwork {
       const j = housing.get(c.id);
       if (j) warm(el, el.index(c.x, c.y), j);
     }
-    this.exchangeHeat(w, tally, dt);
+    this.exchangeHeat(w, l, tally, dt);
     l.hydraulicHeat += heat;
     l.energyHead += this.headW * dt;
     this.qLast.set(this.q);
@@ -807,13 +824,17 @@ export class FluidNetwork {
    * In Teilschritten, damit die Überschwing-Grenze je Paar nicht unter der eingestellten
    * Übertragung liegt (eine Dampfzelle speichert fühlbar nur 2 J/K, latent aber 2,3 kJ).
    */
-  private exchangeHeat(w: FluidWorld, tally: ConversionTally, dt: number): void {
+  private exchangeHeat(w: FluidWorld, l: MaterialLedger, tally: ConversionTally, dt: number): void {
     const { content, el, reg } = w;
     for (const [id, es] of this.compEdges) {
-      if (this.edges[es[0]!]!.kind !== K.Exchanger) continue;
+      const cooler = this.edges[es[0]!]!.kind === K.Cooler;
+      if (!cooler && this.edges[es[0]!]!.kind !== K.Exchanger) continue;
       const c = this.edges[es[0]!]!.comp!;
       const h = el.index(c.x, c.y);
       const flows = [0, 0];
+      const transfer = cooler ? COOLER_TRANSFER : c.params.transfer!;
+      const toAir = cooler ? COOLER_PASSIVE + c.params.cooling! * (this.fan.get(id) ?? 0) : 0;
+      let cooled = 0;
       const sub = dt / EXCHANGE_STEPS;
       for (let n = 0; n < EXCHANGE_STEPS && !c.broken; n++) {
         es.forEach((k, side) => {
@@ -824,14 +845,23 @@ export class FluidNetwork {
             const ci = content.mass[i]! * reg.heatCapacity[content.material[i]!]!;
             const cj = el.mass[h]! * reg.heatCapacity[el.material[h]!]!;
             const cap = (0.25 * ci * cj * Math.abs(dT)) / (ci + cj);
-            const j = Math.max(-cap, Math.min(cap, c.params.transfer! * dT * sub));
+            const j = Math.max(-cap, Math.min(cap, transfer * dT * sub));
             if (j === 0) continue;
             addEnergy(content, reg, i, -j, tally, this.boilingPointAt(reg, i));
             addEnergy(el, reg, h, j, tally);
             flows[side]! += j / dt;
           }
         });
+        if (cooler) {
+          const dT = el.temperature[h]! - MODEL.ambientK;
+          const cap = 0.25 * el.mass[h]! * reg.heatCapacity[el.material[h]!]! * Math.abs(dT);
+          const j = Math.max(-cap, Math.min(cap, toAir * dT * sub));
+          addEnergy(el, reg, h, -j, tally);
+          l.energySurface -= j;
+          cooled += j / dt;
+        }
       }
+      if (cooler) this.cooled.set(id, cooled);
       this.exchanged.set(id, [flows[0]!, flows[1]!]);
     }
   }
@@ -957,6 +987,15 @@ export class FluidNetwork {
       if (ph === PHASE_SOLID || ph === PHASE_GRANULAR) return false;
       const room = this.openRoom[oi]!;
       const s0 = room ? roomIntake(w, room, intakeCell(front, reg, cell), tally) : intakeCell(front, reg, cell);
+      if (s0 < 0) {
+        // Noch keine ganze Dampf- oder Luftzelle beisammen: Der Fluss läuft auf und zieht sie nach
+        if (Math.abs(this.openCredit[oi]!) >= MAX_WAITING) {
+          this.settleCredits(nodes, path);
+          this.openCredit[oi]! -= 1;
+          if (oo >= 0) this.openCredit[oo]! += 1;
+        }
+        return false;
+      }
       carry = takeParcel(front, s0);
       if ((carry.flags & FLAG_BURNING) !== 0) {
         carry.flags &= ~FLAG_BURNING;
@@ -1126,6 +1165,8 @@ function edgeKind(def: ComponentDefinition): K | null {
       return K.Turbine;
     case 'exchanger':
       return K.Exchanger;
+    case 'cooler':
+      return K.Cooler;
     default:
       return null;
   }
@@ -1231,10 +1272,11 @@ function returnAir(w: FluidWorld, l: MaterialLedger, r: Room, s: { m: number; e:
 /**
  * Welche Zelle eines geschlossenen Raums durch eine Öffnung strömt. Im Gasraum liegt ein Gemisch
  * unter einem Druck vor: Trägt der Dampf den größeren Druckanteil, strömt Dampf aus, sonst Luft.
+ * −1, wenn Dampf an der Reihe ist, aber noch keine ganze Zelle verdampft ist, oder keine Luft übrig ist.
  */
 function roomIntake(w: FluidWorld, r: Room, near: number, tally: ConversionTally): number {
   const { front, reg } = w;
-  if (reg.phase[front.material[near]!] !== PHASE_GAS || reg.boil[front.material[near]!] === BOIL_GAS || r.steamP < 0.5 * (PA + r.p)) return near;
+  if (reg.phase[front.material[near]!] !== PHASE_GAS || reg.boil[front.material[near]!] === BOIL_GAS || r.steamP < 0.5 * (PA + r.p)) return emptied(front, reg, near) ? fullestAir(front, reg, r) : near;
   const W = front.width;
   let best = -1;
   let bd = Infinity;
@@ -1247,7 +1289,19 @@ function roomIntake(w: FluidWorld, r: Room, near: number, tally: ConversionTally
     }
   }
   if (best < 0) best = gatherSteam(w, r, tally);
-  return best < 0 ? near : best;
+  return best;
+}
+
+/** Luftzelle, deren Inhalt in diesem Tick schon ausgeströmt ist. */
+function emptied(g: WorldGrid, reg: MaterialRegistry, i: number): boolean {
+  return g.material[i] === reg.airId && g.mass[i]! < 1e-3 * reg.paintMass[reg.airId]!;
+}
+
+/** Luftzelle eines Raums mit dem meisten Inhalt; −1, wenn keine mehr nennenswert Luft enthält. */
+function fullestAir(g: WorldGrid, reg: MaterialRegistry, r: Room): number {
+  let best = -1;
+  for (const i of r.cells) if (g.material[i] === reg.airId && !emptied(g, reg, i) && (best < 0 || g.mass[i]! > g.mass[best]!)) best = i;
+  return best;
 }
 
 /** Sammelt Dampf, der auf teilweise verdampfte Wasserzellen verteilt ist, in einer Zelle (−1: zu wenig). */

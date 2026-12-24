@@ -101,9 +101,21 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | R5 | **Turbine:** Düse mit linearem Durchlass, Moment fällt linear bis zur einstellbaren Leerlaufdrehzahl. Nutzbare Arbeit bei Gas: m·c·T·(1 − (p₂/p₁)^(R/c)) mal Wirkungsgrad; der Gegendruck ist mindestens der Dampfdruck des Inhalts hinter der Turbine. | Der Wirkungsgrad bleibt damit nahe der Carnot-Grenze der jeweiligen Temperaturen: bei 1–2 bar nur wenige Prozent. |
 | R6 | **Wasserkraft bleibt klein:** 1 m Fallhöhe und 1 l/min sind 0,16 W; der Rohrwiderstand begrenzt den Durchfluss. | Für Wasserkraft braucht es eine weite Düse, niedrige Drehzahl und einen leichtgängigen Generator. |
 | R7 | **Wärmetauscher** überträgt nur an den Rohrzellen direkt an seinen Anschlüssen. Sitzt dort ein Bauteil statt eines Rohrs, überträgt dieser Anschluss nichts. | Bei schnellem Durchfluss kondensiert Dampf nur teilweise. |
-| R9 | **Wärme verlässt die Welt nur über Oberflächen** (T12), je Zelle 0,04 W/K. Das Kühlwasser erwärmt sich deshalb im Dauerbetrieb. | Mehrere kW Abwärme brauchen ein großes Becken. |
+| R9 | **Wärme verlässt die Welt nur über Oberflächen** (T12), je Zelle 0,04 W/K. Das Kühlwasser erwärmt sich deshalb im Dauerbetrieb. | Mehrere kW Abwärme brauchen ein großes Becken oder einen Kühler (S5). |
 | R10 | **In einem geschlossenen Rohrkreis fließt überall gleich viel** (F1). Eine Speisepumpe direkt hinter der Turbine bestimmt daher auch deren Durchfluss. | Ein offenes Sammelbecken dazwischen entkoppelt beide. |
 | R8 | **Rauch** zählt im Raumdruck als eine Zelle Gas, unabhängig von seiner Masse. Verbrennung verbraucht weiterhin keinen Sauerstoff. | Ein Feuer im geschlossenen Raum geht nicht aus. |
+
+## M7 – Steuerung, Kühler
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| S1 | **Signale sind ideal:** Signalleitungen haben keinen Widerstand, brauchen keinen Strom und keinen Platz im Raster. | Steuerung fällt nicht aus, solange die Bauteile heil sind. |
+| S2 | **Eine Logikstufe je Tick** (1/30 s). | Lange Ketten reagieren leicht verzögert, Rückkopplungen sind eindeutig. |
+| S3 | **Messwerte sind mit 0,5 s geglättet.** | Sehr kurze Spitzen erscheinen in Sensoren und Diagramm abgeflacht. |
+| S4 | **Der Füllstandssensor zählt Flüssigkeitszellen senkrecht über sich.** Dampfblasen zählen nicht mit. | Beim Sieden schwankt der Wert um etwa 1 cm. |
+| S5 | **Der Kühler gibt Wärme direkt an 20 °C warme Umgebungsluft außerhalb der Welt ab;** die Luft im Raster bewegt oder erwärmt er nicht. Er wirkt nur auf die Rohrzellen an seinen Anschlüssen. | Die Wärme wird unter „Oberflächen“ gebucht. Unter 20 °C kühlt er nie. |
+| S6 | **Kesseldruck im Regelbetrieb schwankt.** Restluft und gemeinsamer Raumdruck (R4) wirken stoßweise. | Im Test zeitweise Einbrüche von 2,5 auf rund 0,5 bar über mehrere Minuten; die Anlage fängt sich selbst wieder. |
+| S7 | **Aufzeichnungen** umfassen höchstens 5 Minuten; gespeichert wird nur, welche Messwerte aufgezeichnet werden. | Für längere Reihen CSV exportieren. |
 
 ## Bedienung / Plattform
 

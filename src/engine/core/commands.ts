@@ -40,4 +40,8 @@ export type WorldCommand =
   /** Schalter umlegen. */
   | { kind: 'component-toggle'; id: number }
   /** Ausgelöste Sicherung zurücksetzen. */
-  | { kind: 'component-reset'; id: number };
+  | { kind: 'component-reset'; id: number }
+  /** Signal verbinden oder trennen: Ausgang out von from auf Eingang slot von to. */
+  | { kind: 'signal-link'; from: number; out: number; to: number; slot: number; remove?: boolean }
+  /** Signalausgang im Schreiber aufzeichnen. */
+  | { kind: 'signal-record'; id: number; out: number; on: boolean };

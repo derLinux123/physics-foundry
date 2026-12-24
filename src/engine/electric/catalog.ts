@@ -15,6 +15,7 @@ export class ComponentCatalog {
         if (!(Number.isFinite(p.min) && Number.isFinite(p.max) && p.min <= p.default && p.default <= p.max)) {
           throw new Error(`Component ${d.key}: invalid parameter ${p.key}`);
         }
+        if (p.options && (p.min !== 0 || p.max !== p.options.length - 1)) throw new Error(`Component ${d.key}: options do not match range of ${p.key}`);
       }
       this.byKey.set(d.key, d);
     }
@@ -41,7 +42,8 @@ export class ComponentCatalog {
   clampParam(key: string, param: string, value: number): number | null {
     const p = this.def(key).params.find((x) => x.key === param);
     if (!p || !Number.isFinite(value)) return null;
-    return Math.min(p.max, Math.max(p.min, value));
+    const v = Math.min(p.max, Math.max(p.min, value));
+    return p.options ? Math.round(v) : v;
   }
 }
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.0] – 2026-12-24 – M7 Automation (zur Abnahme)
+
+### Hinzugefügt
+- Reiter „Steuerung“ mit Temperaturfühler, Drucksensor, Füllstandssensor, Schwellwertschalter, Regler (PI), Verknüpfung, Speicher, Zeitglied, Zähler und Handsignal.
+- Signalleitung: Quelle auf Ziel ziehen oder nacheinander antippen. Schalter, Ventil, Kupplung, Antrieb und Netzteil lassen sich so steuern; auch Messgeräte, Lampen, Wellen und Behälter liefern Messwerte.
+- Steuerungsansicht mit Signalwegen, Messwerten und Schaltzuständen.
+- Diagramm für bis zu 6 Messwerte über höchstens 5 Minuten, mit CSV-Export.
+- Kühler mit Lüfter: gibt Wärme des Rohrinhalts an die Umgebungsluft ab.
+- Hinweise im Inspektor, zum Beispiel wenn eine Pumpe gegen den Druck nicht ankommt oder eine Turbine mehr Last braucht.
+- Antrieb: wählbar, ob er ausgeschaltet frei ausläuft oder abbremst.
+- Speicherformat v7 (v1–v6 werden weiter gelesen).
+
+### Geändert
+- Dampf und Luft in Rohren werden in g/s angezeigt, zusätzlich zu l/min.
+
+### Behoben
+- Fast leere Rohrzellen wurden durch Reibung millionenfach überhitzt. Diese Wärme geht jetzt in die Rohrwand.
+- Rohrenden im Kessel saugten statt Dampf auch fast leere Luftzellen an. Das löste Durchflussspitzen aus, die den Kesseldruck einbrechen ließen.
+- Auf Touchgeräten konnte das Antippen eines Bauteils sofort einen Knopf im aufklappenden Inspektor auslösen.
+
 ## [0.6.1] – 2026-12-24 – Wärmetauscher korrigiert
 
 ### Behoben

@@ -12,7 +12,7 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M4 – Mechanik | ✅ abgenommen | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz (mit Technik-Ebenen) | ✅ abgenommen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ✅ abgenommen | eigenes Modellkraftwerk baubar |
-| M7 – Automation | ⏳ offen | Regelkreise reagieren auf berechnete Zustände |
+| M7 – Automation | 🔎 umgesetzt, wartet auf Abnahme | Regelkreise reagieren auf berechnete Zustände |
 | M8 – Ausbau | ⏳ offen | neue Komponenten fügen sich in bestehende Gesetze |
 | M9 – Polish | ⏳ offen | Langzeittest, iPhone-Test, Offline-Start |
 
@@ -98,6 +98,14 @@ Nachtrag 0.5.1 auf Nutzerwunsch: Palette mit Reitern statt Scrollen, Hand öffne
 4. **Sicherheit:** Warnung ab 10 bar Überdruck, Überdruckventile begrenzen den Kesseldruck. Kessel platzen nicht.
 5. **Abnahme:** T13 und T14 automatisiert. Gemessen: 1,5 kW Heizleistung ergeben im Kreislauf rund 45 W an der Lampe.
 
-Offen: Regelung (M7). Weitere Stoffe mit eigener Funktion (z. B. Brennstoffe, Metalle mit Schmelzpunkt, weitere Flüssigkeiten und Gase) auf Nutzerwunsch in M8.
+Offen: Weitere Stoffe mit eigener Funktion (z. B. Brennstoffe, Metalle mit Schmelzpunkt, weitere Flüssigkeiten und Gase) auf Nutzerwunsch in M8.
 
-## Nächster Meilenstein: M7 – Automation
+## M7 – Automation (umgesetzt, wartet auf Abnahme)
+
+1. **Signale:** Sensoren, Schwellwertschalter, Regler, Verknüpfung, Speicher, Zeitglied, Zähler und Handsignal; Verbindung direkt von Bauteil zu Bauteil.
+2. **Regelkreise** arbeiten nur mit berechneten Zuständen. Ohne gültiges Signal schaltet das gesteuerte Bauteil ab.
+3. **Aufzeichnung:** Diagramm und CSV für bis zu 6 Messwerte.
+4. **Auf Nutzerwunsch dazu:** Kühler mit Lüfter, Klartext-Hinweise im Inspektor, Dampfmenge in g/s.
+5. **Abnahme:** T15 automatisiert. Ein geregelter Kreislauf (3 kW Heizung, Kühler, kleines Becken) läuft 8500 Ticks ohne Eingriff: Füllstand 6,3–9,2 cm, höchstens 3,0 bar, im Mittel 76 W an der Lampe.
+
+## Nächster Meilenstein: M8 – Ausbau (weitere Stoffe)

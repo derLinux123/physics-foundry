@@ -1,20 +1,21 @@
 import { getDefaultRegistry, Simulation } from '../core/simulation';
-import { cloneComponent, footprint, ports, shaftSides, type ComponentInstance, type Parcel, type Rotation } from '../electric/types';
+import { cloneComponent, footprint, ports, shaftSides, type ComponentDefinition, type ComponentInstance, type Parcel, type Rotation } from '../electric/types';
+import { addLink, linkProblem, signalOutputs } from '../signal/network';
 import type { FluidState } from '../fluid/network';
 import { MAX_WORLD_SIZE, MIN_WORLD_SIZE, type WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 
 export const SAVE_FORMAT = 'physics-foundry-world';
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 /** Obergrenze für importierte Dateien (Zeichen). */
 export const MAX_SAVE_CHARS = 64 * 1024 * 1024;
 
 /** Belegte Zelle einer Technik-Ebene: [Index, Material, Temperatur, latent, Masse, Flags, aux, Variante]. */
 export type SparseCell = [number, number, number, number, number, number, number, number];
 
-export interface SaveFileV6 {
+export interface SaveFileV7 {
   format: typeof SAVE_FORMAT;
-  version: 6;
+  version: 7;
   savedAt: string;
   width: number;
   height: number;
@@ -75,7 +76,7 @@ function sparse(g: WorldGrid): SparseCell[] {
   return out;
 }
 
-export function serializeWorld(sim: Simulation): SaveFileV6 {
+export function serializeWorld(sim: Simulation): SaveFileV7 {
   sim.flushCommands();
   const g = sim.grid;
   const l = sim.ledger;
@@ -137,7 +138,7 @@ export function serializeWorldToString(sim: Simulation): string {
 }
 
 /**
- * Liest und validiert einen Spielstand (v1–v6). v2 hat keine Bauteile, v3 keine Mechanik, bis v4 lag die
+ * Liest und validiert einen Spielstand (v1–v7). v2 hat keine Bauteile, v3 keine Mechanik, bis v4 lag die
  * Technik im Vordergrund: Kabel, Wellen, Bauteile und an Bauteile angeschlossene Leiter ziehen in
  * die Technik-Ebenen um, an ihrer Stelle steht Luft; die Bilanzen beginnen neu. Wirft SaveError bei ungültigen Daten.
  * v1 (M1, ohne Wärmefeld) wird migriert: Zellen erhalten Maltemperatur und Malmasse
@@ -433,6 +434,7 @@ function loadComponents(sim: Simulation, data: Record<string, unknown>, remap: U
       overTicks: int(raw.overTicks ?? 0, 'overTicks', 0, 1000),
       omega: loadOmega(raw.omega, shaftSides(def.model)),
       parcels: [],
+      ...loadSignals(raw, def),
     };
     if (raw.parcels !== undefined) {
       if (!Array.isArray(raw.parcels) || (raw.parcels.length > 0 && (def.model !== 'tank' || raw.parcels.length >= params.volume!))) throw new SaveError('Ungültiger Behälterinhalt.');
@@ -454,9 +456,44 @@ function loadComponents(sim: Simulation, data: Record<string, unknown>, remap: U
     comps.push(c);
   }
   for (let i = 0; i < g.size; i++) if (g.material[i] === housing && g.comp[i] === 0) throw new SaveError('Bauteilzellen ohne Bauteil.');
+  // Signalverbindungen nur zwischen vorhandenen, passenden Bauteilen
+  for (const c of comps) {
+    const links = c.inputs;
+    c.inputs = [];
+    for (const l of links) {
+      const from = comps.find((o) => o.id === l.from);
+      if (!from || linkProblem(from, cat.def(from.key), l.out, c, cat.def(c.key), l.slot) !== null) throw new SaveError('Ungültige Signalverbindung.');
+      addLink(c, cat.def(c.key), l.from, l.out, l.slot);
+    }
+  }
   comps.sort((a, b) => a.id - b.id);
   sim.components = comps;
   sim.nextComponentId = Math.max(maxId + 1, int(data.nextComponentId ?? 1, 'nextComponentId', 1, 2147483647));
+}
+
+/** Signalzustand (ab v7); ältere Stände haben keinen. */
+function loadSignals(raw: Record<string, unknown>, def: ComponentDefinition): Pick<ComponentInstance, 'inputs' | 'signals' | 'control' | 'mem' | 'record'> {
+  const list = (v: unknown, max: number): unknown[] => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > max) throw new SaveError('Ungültige Signaldaten.');
+    return v;
+  };
+  const outs = signalOutputs(def).length;
+  const control = num(raw.control ?? 1, 'Stellwert');
+  const mem = list(raw.mem, 2);
+  const m0 = num(mem[0] ?? 0, 'Signalspeicher');
+  const m1 = num(mem[1] ?? 0, 'Signalspeicher');
+  if (control < 0 || control > 1 || m0 < 0 || m1 < 0) throw new SaveError('Ungültige Signaldaten.');
+  return {
+    inputs: list(raw.inputs, 16).map((l) => {
+      if (!isObject(l)) throw new SaveError('Ungültige Signalverbindung.');
+      return { from: int(l.from, 'Signalquelle', 1, 2147483647), out: int(l.out, 'Signalausgang', 0, 15), slot: int(l.slot, 'Signaleingang', 0, 15) };
+    }),
+    signals: list(raw.signals, outs).map((v) => (v === null ? null : num(v, 'Signal'))),
+    control,
+    mem: [m0, m1],
+    record: [...new Set(list(raw.record, outs).map((v) => int(v, 'Schreiberkanal', 0, outs - 1)))],
+  };
 }
 
 /** Größte zulässige Winkelgeschwindigkeit in einer Datei (rad/s). */

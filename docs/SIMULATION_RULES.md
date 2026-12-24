@@ -1,4 +1,4 @@
-# Simulationsregeln (M6)
+# Simulationsregeln (M7)
 
 Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
@@ -32,7 +32,7 @@ Granulate verdrängen Flüssigkeiten/Gase, aber keine Granulate (Haufen tragen).
 
 ## Schrittreihenfolge
 
-1. Befehle (Werkzeuge, Bauteile, Undo …) · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Geschlossene Räume: Druck, Luftausgleich, Siedegleichgewicht · 6. Elektrisches Netz, Wellen und Fluidnetz (gekoppelt), Rohrinhalt bewegen · 7. Wärmeleitung inkl. Phasenwechsel · 8. Bestand/Bilanz.
+1. Befehle (Werkzeuge, Bauteile, Undo …), dann Signale auswerten und Aktoren stellen · 2. Bewegung · 3. Kontaktregeln (derzeit keine) · 4. Verbrennung · 5. Geschlossene Räume: Druck, Luftausgleich, Siedegleichgewicht · 6. Elektrisches Netz, Wellen und Fluidnetz (gekoppelt), Rohrinhalt bewegen · 7. Wärmeleitung inkl. Phasenwechsel · 8. Bestand/Bilanz, danach Messwerte abtasten und aufzeichnen.
 
 ## Wärme
 
@@ -120,6 +120,20 @@ Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω �
 **Turbine.** q = k·Δp. k ist für Wasser einstellbar und wächst mit √(ρ₀·ρ)/ρ_Zelle für andere Stoffe. Nutzbare Leistung P: Wasser q·Δp; Gas (q/1 cm³)·m·x·c·T·(1 − (p₂/p₁)^(R/c)) mit Dampfanteil x. Wellenmoment 4·η·P/ω_L·(1 − ω/ω_L), nur bei Strömung von A nach B. Die Wellenarbeit wird bei Wasser vom Druckverlust, bei Gas von der Enthalpie des Pakets vor der Turbine abgezogen.
 
 **Wärmetauscher.** Je Anschluss P = G·(T_Rohrinhalt − T_Gehäuse), gerechnet in 32 Teilschritten je Tick, jeder begrenzt wie ein Paarfluss.
+
+## Steuerung
+
+**Signale.** Ein Messwert ist eine Zahl, ein Schaltsignal 0 oder 1, ein Stellsignal 0…1. Verbindungen stehen im Ziel (Quelle, Ausgang, Eingang). Alle Logikbauteile lesen die Ausgänge des vorigen Ticks: eine Stufe je Tick, unabhängig von der Reihenfolge.
+
+**Messung.** Nach jedem Tick werden Messwerte aus dem berechneten Zustand gelesen und mit τ = 0,5 s geglättet. Ist ein Wert unbestimmt, ist das Signal ungültig; Aktoren ohne gültiges Signal sind aus.
+
+**Schwellwertschalter.** Ein < Aus: schaltet unter „Ein“ ein und über „Aus“ aus. Ein > Aus: umgekehrt. Dazwischen bleibt der Zustand.
+
+**Regler.** Stellwert = e/Band + Integral(e/Band)/Nachstellzeit, begrenzt auf 0…1; das Integral läuft an der Grenze nicht weiter.
+
+**Aktoren.** Schalter, Kupplung und Bremse: ein/aus. Ventil: Öffnung × Signal. Antrieb: Solldrehzahl × Signal. Netzteil: Spannung × Signal, bei 0 getrennt. Messwerte können Aktoren nicht direkt steuern.
+
+**Kühler.** Er tauscht mit den Rohrzellen an beiden Anschlüssen (200 W/K) und gibt (2 + Kühlleistung · min(1,5; U/U_Nenn)) W/K · (T − 20 °C) an die Umgebung ab, nie unter 20 °C. Der Lüfter ist elektrisch ein Widerstand; seine Leistung wird Wärme im Gehäuse.
 
 ## Kontaktregeln
 

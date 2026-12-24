@@ -1,4 +1,4 @@
-# Material- und Bauteilkatalog (M6)
+# Material- und Bauteilkatalog (M7)
 
 Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Seit M2 sind Dichte, Bewegung, Wärmekapazität c und Wärmeleitfähigkeit λ wirksam. Elektrisch wirkt seit M3 nur der Tag `conductor` (ideale Leitung); ρₑ ist hinterlegt, wird aber noch nicht genutzt.
 
@@ -58,6 +58,24 @@ Port A links, Port B rechts (Drehung 0), Anschlüsse rautenförmig.
 | `pipegauge` | Druck-/Durchflussmesser | – | 227 °C |
 | `turbine` | Turbine (Wellenanschluss quer zur Mitte) | Düse 1 l/min Wasser bei 1 bar, Leerlauf 3000 U/min, η 0,7, J 0,002 kg·m² | 627 °C |
 | `exchanger` | Wärmetauscher (Kreis 2: beide Anschlüsse oben) | 50 W/K je Anschluss | 627 °C |
+| `cooler` | Kühler (Rohr und Strom) | 60 W/K, Lüfter 12 V / 20 W | 627 °C |
+
+### Steuerung (M7)
+
+| Schlüssel | Name | Vorgabe | Zerstört ab |
+|---|---|---|---|
+| `tempsensor` | Temperaturfühler | – | 3027 °C |
+| `pressuresensor` | Drucksensor | – | 1227 °C |
+| `levelsensor` | Füllstandssensor | – | 1227 °C |
+| `threshold` | Schwellwertschalter | ein 1, aus 2 | 127 °C |
+| `pi` | Regler | Sollwert 1, Abweichung 1, Nachstellzeit 20 s | 127 °C |
+| `logic` | Verknüpfung | UND | 127 °C |
+| `latch` | Speicher | – | 127 °C |
+| `timer` | Zeitglied | 5 s, später einschalten | 127 °C |
+| `counter` | Zähler | – | 127 °C |
+| `handswitch` | Handsignal | – | 127 °C |
+
+Der Antrieb (`drive`) hat zusätzlich „ausgeschaltet: läuft frei aus / bremst ab“.
 
 Die mechanischen Bauteile (M4) stehen in `src/content/components/index.ts`.
 

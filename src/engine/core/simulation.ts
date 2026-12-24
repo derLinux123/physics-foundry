@@ -13,7 +13,9 @@ import { WorldGrid, type GridSnapshot } from '../grid/world';
 import { stepCombustion } from '../materials/combustion';
 import { stepContactReactions } from '../materials/reactions';
 import { MaterialRegistry } from '../materials/registry';
+import { MAX_CHANNELS, Recorder } from '../telemetry/recorder';
 import { MaterialLedger } from '../telemetry/ledger';
+import { addLink, isActuator, linkProblem, releaseActuator, sampleSignals, signalOutputs, stepSignals } from '../signal/network';
 import { buildConductanceTable, buildSurfaceTable, stepConduction, type TechThermal } from '../thermal/conduction';
 import { addEnergy, cellEnergy, createTally, totalEnergy, totalMass, type ConversionTally } from '../thermal/energy';
 import type { LayerId, WorldCommand } from './commands';
@@ -68,6 +70,7 @@ export function getDefaultRegistry(): MaterialRegistry {
 /**
  * Simulationskern ohne DOM-Abhängigkeit. Ein Tick (fester Zeitschritt MODEL.dtS):
  *  1. ausstehende externe Eingriffe anwenden
+ *     dann Signale: Logik einen Takt weiter, Aktoren stellen (aus dem Messstand des letzten Ticks)
  *  2. Rasterbewegung (Schwerkraft, Dichte, Begrenzungen)
  *  3. lokale Kontaktreaktionen (datengetrieben)
  *  4. Verbrennung (Zündung, Wärmefreisetzung, Abbrand)
@@ -75,7 +78,7 @@ export function getDefaultRegistry(): MaterialRegistry {
  *  6. Elektrik, Wellen und Pumpen gekoppelt lösen, Verlustwärme ins Raster, Batterien, Sicherungen,
  *     Drehzahlen, Rohrinhalt bewegen
  *  7. Wärmeleitung inkl. Phasenwechsel, optional Randaustausch
- *  8. Telemetrie: Bestand, Masse, Energie
+ *  8. Telemetrie: Bestand, Masse, Energie; Sensoren lesen den neuen Zustand
  */
 export class Simulation {
   readonly registry: MaterialRegistry;
@@ -100,6 +103,8 @@ export class Simulation {
   readonly fluid: FluidNetwork;
   /** Geschlossene Räume des Vordergrunds mit ihrem Gasdruck (abgeleitet). */
   readonly rooms: Rooms;
+  /** Aufgezeichnete Signalverläufe (nur Anzeige). */
+  readonly recorder = new Recorder();
   /** Winkelgeschwindigkeit je Wellenzelle (rad/s); 0 für alle anderen Zellen. */
   readonly shaftOmega: Float64Array;
   /** Hinweise aus Eingriffen (z. B. „Platz belegt“), von der UI abzuholen. */
@@ -228,10 +233,13 @@ export class Simulation {
     this.measureRooms();
     this.solveElectric();
     this.updateTelemetry();
+    sampleSignals(this);
+    this.recorder.sync(this.components);
   }
 
   step(): void {
     this.flushCommands();
+    stepSignals(this);
     const g = this.grid;
     const reg = this.registry;
     const before = this.reactions.materialDelta.slice();
@@ -253,6 +261,8 @@ export class Simulation {
     for (let m = 0; m < r.length; m++) l.reaction[m]! += r[m]! - before[m]!;
     this.tick++;
     this.updateTelemetry();
+    sampleSignals(this);
+    this.recorder.sample(this.tick, this.components);
   }
 
   run(ticks: number): void {
@@ -406,7 +416,35 @@ export class Simulation {
       }
       case 'component-toggle': {
         const comp = this.component(c.id);
-        if (comp && this.catalog.def(comp.key).toggle) comp.closed = !comp.closed;
+        if (!comp || !this.catalog.def(comp.key).toggle) return;
+        if (comp.inputs.length > 0) this.notices.push('Wird von einem Signal gesteuert. Zum Schalten von Hand die Verbindung trennen.');
+        else comp.closed = !comp.closed;
+        return;
+      }
+      case 'signal-link': {
+        const to = this.component(c.to);
+        const from = this.component(c.from);
+        if (!to) return;
+        if (c.remove) {
+          to.inputs = to.inputs.filter((l) => !(l.from === c.from && l.out === c.out && l.slot === c.slot));
+          releaseActuator(to);
+          return;
+        }
+        if (!from) return;
+        const problem = linkProblem(from, this.catalog.def(from.key), c.out, to, this.catalog.def(to.key), c.slot);
+        if (problem) this.notices.push(problem);
+        else addLink(to, this.catalog.def(to.key), from.id, c.out, c.slot);
+        return;
+      }
+      case 'signal-record': {
+        const comp = this.component(c.id);
+        if (!comp || !signalOutputs(this.catalog.def(comp.key))[c.out]) return;
+        const others = comp.record.filter((o) => o !== c.out);
+        if (c.on && this.components.reduce((n, o) => n + o.record.length, 0) - comp.record.length + others.length >= MAX_CHANNELS) {
+          this.notices.push(`Der Schreiber hat ${MAX_CHANNELS} Kanäle. Entferne zuerst einen anderen.`);
+          return;
+        }
+        comp.record = c.on ? [...others, c.out].sort((a, b) => a - b) : others;
         return;
       }
       case 'component-reset': {
@@ -458,6 +496,11 @@ export class Simulation {
       overTicks: 0,
       omega: [0, 0],
       parcels: [],
+      inputs: [],
+      signals: [],
+      control: 1,
+      mem: [0, 0],
+      record: [],
     };
     const housing = this.registry.id('housing');
     for (const [cx, cy] of cells) {
@@ -499,6 +542,11 @@ export class Simulation {
     if (this.catalog.def(comp.key).model === 'tank') this.ledger.energyExternal -= tankEnergy(comp.params.volume!, this.fluid.tankFill(comp));
     this.ledger.energyExternal -= comp.charge + kineticEnergy(this.catalog.def(comp.key), comp);
     this.electric.results.delete(id);
+    for (const c of this.components) {
+      if (!c.inputs.some((l) => l.from === id)) continue;
+      c.inputs = c.inputs.filter((l) => l.from !== id);
+      if (isActuator(this.catalog.def(c.key))) releaseActuator(c);
+    }
     this.markComponent(comp);
   }
 
