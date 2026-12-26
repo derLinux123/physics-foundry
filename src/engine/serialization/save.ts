@@ -1,21 +1,22 @@
 import { getDefaultRegistry, Simulation } from '../core/simulation';
 import { cloneComponent, footprint, ports, shaftSides, type ComponentDefinition, type ComponentInstance, type Parcel, type Rotation } from '../electric/types';
 import { addLink, linkProblem, signalOutputs } from '../signal/network';
+import { MAX_DAY, MAX_SUN, MAX_WIND } from '../environment/nature';
 import type { FluidState } from '../fluid/network';
 import { MAX_WORLD_SIZE, MIN_WORLD_SIZE, type WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 
 export const SAVE_FORMAT = 'physics-foundry-world';
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 /** Obergrenze für importierte Dateien (Zeichen). */
 export const MAX_SAVE_CHARS = 64 * 1024 * 1024;
 
 /** Belegte Zelle einer Technik-Ebene: [Index, Material, Temperatur, latent, Masse, Flags, aux, Variante]. */
 export type SparseCell = [number, number, number, number, number, number, number, number];
 
-export interface SaveFileV8 {
+export interface SaveFileV9 {
   format: typeof SAVE_FORMAT;
-  version: 8;
+  version: 9;
   savedAt: string;
   width: number;
   height: number;
@@ -23,7 +24,7 @@ export interface SaveFileV8 {
   tick: number;
   rngState: number[];
   /** surfaceCooling ab 0.3.2 (fehlt in älteren Ständen → an). */
-  settings: { ambientExchange: boolean; surfaceCooling?: boolean; /** ab v8 (fehlt → aus) */ ventExhaust?: boolean };
+  settings: { ambientExchange: boolean; surfaceCooling?: boolean; /** ab v8 (fehlt → aus) */ ventExhaust?: boolean; /** ab v9 (fehlt → 0) */ sun?: number; dayLength?: number; wind?: number };
   /** Material-Schlüssel je gespeicherter ID; erlaubt Umnummerierung bei Katalogänderungen. */
   materials: string[];
   /** Vordergrund. Base64; temperature/latent/mass als Float64 (little endian). */
@@ -50,6 +51,8 @@ export interface SaveFileV8 {
     electricHeat: number;
     /** ab v4 */
     energyDrive: number;
+    /** ab v9, fehlt in älteren Ständen → 0 */
+    energyNature?: number;
     frictionHeat: number;
     /** ab v5 */
     ambient: number[];
@@ -76,7 +79,7 @@ function sparse(g: WorldGrid): SparseCell[] {
   return out;
 }
 
-export function serializeWorld(sim: Simulation): SaveFileV8 {
+export function serializeWorld(sim: Simulation): SaveFileV9 {
   sim.flushCommands();
   const g = sim.grid;
   const l = sim.ledger;
@@ -119,6 +122,7 @@ export function serializeWorld(sim: Simulation): SaveFileV8 {
       energySupply: l.energySupply,
       electricHeat: l.electricHeat,
       energyDrive: l.energyDrive,
+      energyNature: l.energyNature,
       frictionHeat: l.frictionHeat,
       ambient: [...l.ambient],
       energyAmbientAir: l.energyAmbientAir,
@@ -216,7 +220,8 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
   }
 
   const settings = isObject(data.settings) ? data.settings : {};
-  const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true, surfaceCooling: settings.surfaceCooling !== false, ventExhaust: settings.ventExhaust === true } });
+  const range = (v: unknown, lo: number, hi: number): number => (v === undefined ? 0 : Math.min(hi, Math.max(lo, num(v, 'settings'))));
+  const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true, surfaceCooling: settings.surfaceCooling !== false, ventExhaust: settings.ventExhaust === true, sun: range(settings.sun, 0, MAX_SUN), dayLength: range(settings.dayLength, 0, MAX_DAY), wind: range(settings.wind, -MAX_WIND, MAX_WIND) } });
   sim.grid.restore({ material, temperature, latent, mass, flags, aux, variant });
   if (version >= 5) loadLayers(sim, data.layers, remap, valid);
   else moveToLayers(sim);
@@ -272,6 +277,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
     l.energySupply = num(ledger.energySupply, 'energySupply');
     l.electricHeat = num(ledger.electricHeat, 'electricHeat');
     l.energyDrive = num(ledger.energyDrive, 'energyDrive');
+    l.energyNature = ledger.energyNature === undefined ? 0 : num(ledger.energyNature, 'energyNature');
     l.frictionHeat = num(ledger.frictionHeat, 'frictionHeat');
     arr(ledger.ambient, 'ambient').forEach((v, s) => (l.ambient[remap[s]!]! += v));
     l.energyAmbientAir = num(ledger.energyAmbientAir, 'energyAmbientAir');

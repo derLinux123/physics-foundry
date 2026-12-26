@@ -125,6 +125,14 @@ Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω �
 
 **Verdichten.** Pumpen leisten an Gas und nassem Dampf je geförderter Zelle m·x·c·T·((p₂/p₁)^(R/c) − 1); die Arbeit bremst die Welle und erwärmt das Paket am Saugende. Bei verschlossenem Auslass fließt nichts, also auch keine Verdichtungsarbeit.
 
+**Sonne.** Einstrahlung E·max(0, sin(2πt/Tag)) mal Lichtdurchlass aller Zellen darüber. P = E·Fläche·η. Kennlinie: I = P/Uₙ bis Uₙ, dann linear auf 0 bei 1,15·Uₙ.
+
+**Windrad.** P = ½·1,204·A·v³·0,4·freier Anteil. Moment d·(ω_L − ω), ω_L proportional zu v; die Leistung P gibt es bei ω_L/2. Dreht der Rotor schneller, bremst ihn die Luft.
+
+**Wasserrad.** P = η·|Σ Δm|·g·1 cm/Δt über alle Zellen, die im Tick im Radbereich um eine Zeile sinken, rechts positiv, links negativ. Moment wie beim Windrad.
+
+**Diode.** I = (U − U_F)/R in Pfeilrichtung, sonst 1 nS Restleitwert. Umschalten im selben Durchlauf wie Strombegrenzung und Reibung; ohne eindeutigen Zustand sperren alle Dioden für diesen Tick.
+
 **Wärmetauscher.** Je Anschluss P = G·(T_Rohrinhalt − T_Gehäuse), gerechnet in 32 Teilschritten je Tick, jeder begrenzt wie ein Paarfluss.
 
 ## Steuerung

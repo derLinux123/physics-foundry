@@ -6,7 +6,7 @@
  */
 
 /** Physikalisches Modell eines Bauteils. */
-export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | MechanicModel | FluidModel | SignalModel;
+export type ElectricModel = 'source' | 'battery' | 'resistor' | 'lamp' | 'heater' | 'switch' | 'fuse' | 'voltmeter' | 'ammeter' | 'ground' | 'solar' | 'diode' | MechanicModel | FluidModel | SignalModel;
 
 /** Sensoren und Logik (M7), ohne Strom- oder Rohranschluss. */
 export type SignalModel =
@@ -45,7 +45,11 @@ export type MechanicModel =
   /** Dauernde Reibung. */
   | 'bearing'
   /** Arbeitsmaschine: Drehmoment proportional zur Drehzahl. */
-  | 'mload';
+  | 'mload'
+  /** Windrotor: treibt die Welle mit der Leistung des Windes. */
+  | 'windrotor'
+  /** Wasserrad: treibt die Welle mit dem Gewicht fallenden Materials. */
+  | 'waterwheel';
 
 /** Bauteile des Fluidnetzes (M5). */
 export type FluidModel =
@@ -252,6 +256,8 @@ export function shaftSides(model: ElectricModel): 0 | 1 | 2 {
     case 'brake':
     case 'bearing':
     case 'mload':
+    case 'windrotor':
+    case 'waterwheel':
       return 1;
     default:
       return 0;

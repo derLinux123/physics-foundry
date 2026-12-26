@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Simulation } from '../../src/engine/core/simulation';
 import { deserializeWorld, serializeWorld } from '../../src/engine/serialization/save';
 import { boilingPoint } from '../../src/engine/thermal/energy';
-import { fridge } from '../fixtures/plant';
-import { box, count, expectBooked, line, makeSim, place, tank } from '../fixtures/scenes';
+import { fridge, coolingLoop } from '../fixtures/plant';
+import { box, celsius, count, expectBooked, line, makeSim, place, tank } from '../fixtures/scenes';
 
 function heat(sim: Simulation, x: number, y: number, deltaK: number, diameter = 6): void {
   sim.enqueue({ kind: 'heat', deltaK, diameter, x0: x, y0: y, x1: x, y1: y });
@@ -179,6 +179,18 @@ describe('M8 – Stoffe', () => {
       const again = deserializeWorld(serializeWorld(sim));
       expect(again.settings.ventExhaust).toBe(vent);
     }
+  });
+
+  it('Kühlkreis aus der Anleitung läuft mit Standardwerten und kühlt ein Wasserbecken', () => {
+    const { sim, drive } = coolingLoop();
+    expect(celsius(sim, 6, 30)).toBeCloseTo(20, 6);
+    sim.enqueue({ kind: 'component-toggle', id: drive });
+    sim.run(3000);
+    // Becken deutlich kälter, und der Kreis hält sein Kältemittel
+    expect(celsius(sim, 6, 30)).toBeLessThan(9);
+    expect(celsius(sim, 15, 32)).toBeLessThan(-5);
+    expect(count(sim, 'refrigerant')).toBeGreaterThan(80);
+    expectBooked(sim);
   });
 
   it('Spielstand v7 wird gelesen; der Abgasabzug bleibt darin aus', () => {

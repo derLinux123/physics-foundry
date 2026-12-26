@@ -93,6 +93,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
   },
   {
     key: 'oil',
+    light: 0.6,
     name: 'Öl',
     phase: 'liquid',
     density: 900,
@@ -112,6 +113,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
   },
   {
     key: 'lava',
+    light: 0,
     name: 'Lava',
     phase: 'liquid',
     density: 2600,
@@ -153,6 +155,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
   },
   {
     key: 'smoke',
+    light: 0.85,
     name: 'Rauch',
     phase: 'gas',
     density: 0.9,
@@ -209,6 +212,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
   },
   {
     key: 'glass',
+    light: 0.98,
     name: 'Glas',
     phase: 'solid',
     density: 2500,
@@ -239,6 +243,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
   },
   {
     key: 'ice',
+    light: 0.95,
     name: 'Eis',
     phase: 'solid',
     density: 917,
@@ -366,6 +371,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
   {
     // Eine Zelle enthält 20 Zellvolumen Gas (paintDensity = 20 · density, gasVolume = 20)
     key: 'exhaust',
+    light: 0.97,
     name: 'Abgas',
     phase: 'gas',
     density: 0.9,
@@ -543,7 +549,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     description: 'Schmilzt bei 1538 °C. Kohle an Luft reicht dafür nicht, mit Sauerstoff wird es heiß genug.',
   },
   {
-    key: 'iron-melt',
+    key: 'iron-melt', light: 0,
     name: 'Eisenschmelze',
     phase: 'liquid',
     density: 7000,
@@ -580,7 +586,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     description: 'Leicht und sehr guter Wärmeleiter. Schmilzt bei 660 °C.',
   },
   {
-    key: 'aluminium-melt',
+    key: 'aluminium-melt', light: 0,
     name: 'Aluminiumschmelze',
     phase: 'liquid',
     density: 2375,
@@ -617,7 +623,7 @@ export const MATERIALS: readonly MaterialDefinition[] = [
     description: 'Sehr schwer, schmilzt schon bei 327 °C und lässt sich leicht gießen.',
   },
   {
-    key: 'lead-melt',
+    key: 'lead-melt', light: 0,
     name: 'Bleischmelze',
     phase: 'liquid',
     density: 10660,

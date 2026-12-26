@@ -13,7 +13,7 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M5 – Fluidnetz (mit Technik-Ebenen) | ✅ abgenommen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ✅ abgenommen | eigenes Modellkraftwerk baubar |
 | M7 – Automation | ✅ abgenommen | Regelkreise reagieren auf berechnete Zustände |
-| M8 – Ausbau | 🔎 Teil 1 (Stoffe) wartet auf Abnahme, Teil 2 offen | neue Komponenten fügen sich in bestehende Gesetze |
+| M8 – Ausbau | 🔎 Teil 1 (Stoffe) ✅, Teil 2 (Sonne, Wind, Wasser) wartet auf Abnahme, Teil 3 offen | neue Komponenten fügen sich in bestehende Gesetze |
 | M9 – Polish | ⏳ offen | Langzeittest, iPhone-Test, Offline-Start |
 
 ## M0 – Fundament (umgesetzt)
@@ -110,7 +110,7 @@ Offen: Weitere Stoffe mit eigener Funktion (z. B. Brennstoffe, Metalle mit Schme
 
 ## M8 – Ausbau
 
-### Teil 1: Stoffe (umgesetzt, wartet auf Abnahme)
+### Teil 1: Stoffe (abgenommen)
 
 Auf Nutzerwunsch vorgezogen, damit sich mehr als Dampfkraftwerke bauen lässt.
 
@@ -120,6 +120,13 @@ Auf Nutzerwunsch vorgezogen, damit sich mehr als Dampfkraftwerke bauen lässt.
 4. **Abzug:** Rauch und Abgas verlassen die Welt am oberen Rand (abschaltbar, bilanziert).
 5. **Tests:** `tests/integration/substances.test.ts`.
 
-### Teil 2: Energie und Elektronik (offen, laut Bible)
+### Teil 2: Sonne, Wind, Wasser (umgesetzt, wartet auf Abnahme)
 
-Wasser-, Wind- und Solarenergie, erweiterte Mechanik, Elektronik, Speicher.
+1. **Solarzelle:** Kennlinie mit Kurzschlussstrom und Leerlaufspannung, Licht von oben, Schatten aus dem Raster, Tag und Nacht.
+2. **Windrad:** Leistung mit der dritten Potenz des Windes, Windschatten, Luftbremse bei Flaute.
+3. **Wasserrad:** nutzt nur das Gewicht tatsächlich fallender Zellen; Drehsinn folgt der Seite. Dazu Kleingenerator und Leuchtdiode.
+4. **Diode:** sperrt Rückstrom.
+5. **Kühlkreis zugänglicher** (Rückmeldung zu Teil 1): Verdichter, Expansionsventil, Anleitung. Gemessen mit Standardwerten: Wasserbecken an der Kammer fällt von 20 °C auf 6 bis 10 °C.
+6. **Tests:** `tests/integration/nature.test.ts`, `tests/e2e/nature.spec.ts`.
+
+### Teil 3: Elektronik, Speicher, erweiterte Mechanik (offen, laut Bible)

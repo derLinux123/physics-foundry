@@ -1,10 +1,11 @@
+import { WHEEL_RADIUS } from '../engine/environment/nature';
 import { hash2 } from '../engine/core/rng';
 import { ROOM_WARN_PA } from '../engine/grid/rooms';
 import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
 import { PHASE_GAS, PHASE_LIQUID, type MaterialRegistry } from '../engine/materials/registry';
 import type { Camera } from '../input/camera';
 import type { Simulation } from '../engine/core/simulation';
-import { footprint, isFluidModel, ports, shaftSides, type PortKind, type Rotation } from '../engine/electric/types';
+import { footprint, isFluidModel, ports, shaftSides, type PortKind, type Rotation, type ComponentInstance } from '../engine/electric/types';
 import { RPM } from '../engine/electric/network';
 import { computeWireFlows, type WireFlows } from '../engine/electric/wires';
 import { formatFlow, formatPressure, formatSignal } from './format';
@@ -827,6 +828,35 @@ export class Renderer {
     }
   }
 
+  /** Flügel des Windrads bzw. Schaufeln des Wasserrads über den vollen Halbmesser, im Takt der Welle. */
+  private drawWheel(sim: Simulation, c: ComponentInstance, cx: number, cy: number, z: number, wind: boolean): void {
+    const ctx = this.ctx;
+    const node = sim.electric.shaftNodesOf(c.id)?.[0];
+    const turn = (node === undefined ? 0 : (this.spin[node] ?? 0)) * 2 * Math.PI;
+    const R = (WHEEL_RADIUS + 0.5) * z;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(turn);
+    ctx.strokeStyle = wind ? 'rgba(190,215,240,0.45)' : 'rgba(200,160,105,0.8)';
+    ctx.lineWidth = Math.max(1, z * 0.12);
+    ctx.beginPath();
+    ctx.arc(0, 0, wind ? R : R * 0.8, 0, Math.PI * 2);
+    ctx.stroke();
+    const n = wind ? 3 : 8;
+    ctx.fillStyle = wind ? 'rgba(215,230,245,0.85)' : 'rgba(170,125,75,0.95)';
+    for (let k = 0; k < n; k++) {
+      ctx.rotate((2 * Math.PI) / n);
+      ctx.beginPath();
+      if (wind) {
+        ctx.moveTo(0, -z * 0.16);
+        ctx.quadraticCurveTo(R * 0.4, -z * 0.55, R, -z * 0.08);
+        ctx.lineTo(0, z * 0.16);
+      } else ctx.rect(R * 0.25, -z * 0.12, R * 0.75, z * 0.24);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   /** Bauteile: erst Gehäuse und Symbol (hinter dem Material), mit top = true Anschlüsse, Warnungen und Messwerte. */
   private drawComponents(sim: Simulation, camera: Camera, now: number, top: boolean): void {
     if (sim.components.length === 0) return;
@@ -856,7 +886,8 @@ export class Renderer {
       const cy = a.y + h / 2;
       if (cx < -3 * z || cy < -3 * z || cx > this.cssW + 3 * z || cy > this.cssH + 3 * z) continue;
       const res = sim.electric.results.get(c.id);
-      const lit = def.model === 'lamp' && res && !c.broken ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : 0;
+      const lit = !res || c.broken ? 0 : def.model === 'lamp' ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : c.params.ratedCurrent !== undefined && def.model === 'diode' ? Math.max(0, Math.min(1, res.i / c.params.ratedCurrent)) : 0;
+      if (!top && !temp && (def.model === 'windrotor' || def.model === 'waterwheel')) this.drawWheel(sim, c, cx, cy, z, def.model === 'windrotor');
       const hot = def.model === 'heater' && res && !c.broken ? Math.max(0, Math.min(1, res.p / c.params.ratedPower!)) : 0;
       if (!top && lit > 0.02) {
         const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * (0.5 + lit));
@@ -899,7 +930,7 @@ export class Renderer {
         ctx.lineJoin = 'round';
         const line = c.broken ? '#9aa3ad' : '#e9eef4';
         let accent = '#ffd479';
-        if (def.model === 'lamp') accent = lit > 0.02 ? `rgb(255,${(200 + 50 * lit) | 0},${(90 + 120 * lit) | 0})` : '#a89a70';
+        if (def.model === 'lamp' || c.key === 'led') accent = lit > 0.02 ? `rgb(255,${(200 + 50 * lit) | 0},${(90 + 120 * lit) | 0})` : '#a89a70';
         if (def.model === 'heater') accent = `rgb(${(170 + 85 * hot) | 0},${(120 - 60 * hot) | 0},${(90 - 50 * hot) | 0})`;
         if (def.model === 'source' || def.model === 'battery') accent = '#ff9a7a';
         if (def.model === 'cooler') accent = !c.broken && Math.abs(res?.u ?? 0) > 0.05 * c.params.ratedVoltage! ? '#7fd4ff' : '#7a8794';

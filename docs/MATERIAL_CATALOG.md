@@ -39,6 +39,18 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 
 Alle anderen Stoffe werden mit 20 °C gezeichnet. Phasenübergänge sind beidseitig gespiegelt hinterlegt (`transitions.above`/`below`); die Registry prüft Übereinstimmung von Temperatur, Ziel und latenter Wärme.
 
+## Bauteile (M8)
+
+| Schlüssel | Name | Modell | Standardwerte |
+|---|---|---|---|
+| `solar` | Solarzelle | `solar` | 0,1 m², 20 %, 14 V |
+| `diode` / `led` | Diode, Leuchtdiode | `diode` | 0,7 V / 2 V, 10 mA |
+| `windrotor` | Windrad | `windrotor` | 0,3 m², Leerlauf 4000 U/min bei 10 m/s |
+| `waterwheel` | Wasserrad | `waterwheel` | 70 %, Leerlauf 150 U/min |
+| `dynamo` | Kleingenerator | `machine` | 8 V bei 150 U/min, 50 Ω |
+| `compressor` | Verdichter | `pump` | 0,4 cm³/U, 1000 kPa |
+| `expansion` | Expansionsventil | `relief` | 600 kPa |
+
 ## Bauteile (M3)
 
 Quelle: `src/content/components/index.ts`. Länge 3 Zellen; Port A links, Port B rechts (Drehung 0). Quellen und Voltmeter: B = Pluspol. Parameter im Inspektor änderbar (Bereich in Klammern).

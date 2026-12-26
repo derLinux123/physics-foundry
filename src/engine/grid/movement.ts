@@ -12,9 +12,10 @@ import type { WorldGrid } from './world';
  * - Diagonale Schritte sind nur erlaubt, wenn die seitliche Nachbarzelle nicht fest ist;
  *   so kann Materie nicht durch diagonale Wände sickern.
  * - Weltränder sind geschlossen.
+ * - fall (optional) sammelt je Zelle die Masse, die netto um eine Zeile dorthin gesunken ist (kg).
  * - Jede Zelle bewegt sich höchstens einmal pro Tick (moveStamp).
  */
-export function stepMovement(grid: WorldGrid, reg: MaterialRegistry, rng: Rng, tick: number): void {
+export function stepMovement(grid: WorldGrid, reg: MaterialRegistry, rng: Rng, tick: number, fall: Float64Array | null = null): void {
   const W = grid.width;
   const H = grid.height;
   const mat = grid.material;
@@ -44,6 +45,16 @@ export function stepMovement(grid: WorldGrid, reg: MaterialRegistry, rng: Rng, t
     grid.swap(from, to);
     ms[to] = stamp;
   };
+  const mass = grid.mass;
+  /** Tausch zwischen zwei Zeilen; vy = +1: from liegt über to. */
+  const moveVertical = (from: number, to: number, vy: number): void => {
+    if (fall) {
+      const low = vy > 0 ? to : from;
+      const high = vy > 0 ? from : to;
+      fall[low]! += mass[high]! - mass[low]!;
+    }
+    move(from, to);
+  };
 
   /** Fallen bzw. Steigen inkl. diagonaler Ausweichschritte. vy = +1 fallen, -1 steigen. */
   const tryVertical = (x: number, y: number, i: number, m: number, vy: number, diagChance: number): boolean => {
@@ -52,7 +63,7 @@ export function stepMovement(grid: WorldGrid, reg: MaterialRegistry, rng: Rng, t
     const test = vy > 0 ? canSink : canRise;
     const straight = i + vy * W;
     if (test(m, straight)) {
-      move(i, straight);
+      moveVertical(i, straight, vy);
       return true;
     }
     if (diagChance <= 0 || !rng.chance(diagChance)) return false;
@@ -64,7 +75,7 @@ export function stepMovement(grid: WorldGrid, reg: MaterialRegistry, rng: Rng, t
       if (isSolid(i + dir)) continue;
       const diag = straight + dir;
       if (test(m, diag)) {
-        move(i, diag);
+        moveVertical(i, diag, vy);
         return true;
       }
     }

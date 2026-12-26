@@ -686,6 +686,55 @@ table.kv td:last-child {
   white-space: nowrap;
 }
 
+label.env {
+  display: grid;
+  grid-template-columns: 96px 1fr 84px;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+label.env select {
+  grid-column: 2 / 4;
+  min-height: 40px;
+}
+
+label.env output {
+  text-align: right;
+}
+
+.guide {
+  border: 1px solid var(--line, #2a3442);
+  border-radius: 8px;
+  margin: 6px 0;
+  padding: 0 12px;
+  line-height: 1.45;
+}
+
+.guide summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.guide svg {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin: 4px auto;
+}
+
+.guide ol,
+.guide ul {
+  padding-left: 20px;
+}
+
+.guide li {
+  margin: 6px 0;
+}
+
 label.check {
   display: flex;
   align-items: center;

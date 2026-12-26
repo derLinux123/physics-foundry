@@ -1,3 +1,5 @@
+import { GUIDES } from './guides';
+import { MAX_DAY, MAX_SUN, MAX_WIND, sunlight, WIND_SHADOW, type Environment } from '../engine/environment/nature';
 import { Simulation, getDefaultRegistry } from '../engine/core/simulation';
 import { footprint, isFluidModel, kineticEnergy, ports, shaftSides, type ComponentInstance, type ComponentStatus, type ElectricModel, type PortKind, type Rotation, type SignalLink } from '../engine/electric/types';
 import { RPM } from '../engine/electric/network';
@@ -85,7 +87,7 @@ const STATUS_LABELS: Record<ComponentStatus, string> = {
   'no-reference': 'kein gemeinsamer Stromkreis – kein Messwert',
 };
 
-const OPEN_LABELS: Partial<Record<ElectricModel, string>> = { drive: 'aus (läuft frei mit)', brake: 'gelöst', clutch: 'getrennt', valve: 'geschlossen' };
+const OPEN_LABELS: Partial<Record<ElectricModel, string>> = { drive: 'aus (läuft frei mit)', brake: 'gelöst', diode: 'gesperrt', solar: 'liefert nichts', clutch: 'getrennt', valve: 'geschlossen' };
 
 const BLOCKED_HINT: Record<PortKind, string> = {
   el: 'Leitung kreuzt ein Bauteil – bitte darum herum führen.',
@@ -123,9 +125,13 @@ interface Settings {
   /** Voreinstellung für neue Welten: Oberflächen geben Wärme an die Umgebung ab. */
   surfaceCooling: boolean;
   ventExhaust: boolean;
+  /** Voreinstellung für neue Welten: Sonne (W/m²), Tageslänge (s), Wind (m/s). */
+  sun: number;
+  dayLength: number;
+  wind: number;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, paletteTab: 'material', viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, wireSignal: false, eraseTech: false, surfaceCooling: true, ventExhaust: true };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, paletteTab: 'material', viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, wireSignal: false, eraseTech: false, surfaceCooling: true, ventExhaust: true, sun: 800, dayLength: 0, wind: 8 };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -181,7 +187,7 @@ export class App {
     root.innerHTML = layoutHtml();
     this.canvas = $(root, '#world');
     this.stage = $(root, '.stage');
-    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling, ventExhaust: this.settings.ventExhaust } });
+    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling, ventExhaust: this.settings.ventExhaust, sun: this.settings.sun, dayLength: this.settings.dayLength, wind: this.settings.wind } });
     this.renderer = new Renderer(this.canvas, this.registry, this.sim.grid.width, this.sim.grid.height);
     this.camera.setWorld(this.sim.grid.width, this.sim.grid.height);
     this.loop = new FixedStepLoop({
@@ -1034,6 +1040,16 @@ export class App {
       file.value = '';
       if (f) void this.importFile(f);
     });
+    for (const key of ['sun', 'wind', 'dayLength'] as const) {
+      const input = $<HTMLInputElement>(this.root, `#env-${key}`);
+      input.addEventListener(key === 'dayLength' ? 'change' : 'input', () => {
+        const v = Number(input.value);
+        this.settings[key] = v;
+        this.sim.enqueue({ kind: 'settings', [key]: v });
+        this.applySettingsToUi();
+        this.syncEnvironment({ ...this.sim.settings, [key]: v });
+      });
+    }
     $<HTMLInputElement>(this.root, '#vent').addEventListener('change', (e) => {
       const on = (e.target as HTMLInputElement).checked;
       this.settings.ventExhaust = on;
@@ -1178,8 +1194,28 @@ export class App {
     this.updateUi(true);
   }
 
+  /** Kurzanzeige der Umwelt, sobald ein Bauteil sie nutzt. */
+  private environmentLabel(): string {
+    const uses = (m: ElectricModel): boolean => this.sim.components.some((c) => this.sim.catalog.def(c.key).model === m);
+    const env = this.sim.settings;
+    const sun = uses('solar') ? ` · Sonne ${Math.round(sunlight(env, this.sim.timeS))} W/m²` : '';
+    return `${sun}${uses('windrotor') ? ` · Wind ${formatNumber(Math.abs(env.wind))} m/s ${env.wind > 0 ? '→' : env.wind < 0 ? '←' : ''}` : ''}`;
+  }
+
+  /** Regler im Weltmenü an die Umwelt der aktuellen Welt anpassen. */
+  private syncEnvironment(env: Environment): void {
+    $<HTMLInputElement>(this.root, '#env-sun').value = String(env.sun);
+    $<HTMLInputElement>(this.root, '#env-wind').value = String(env.wind);
+    const day = $<HTMLSelectElement>(this.root, '#env-dayLength');
+    if (![...day.options].some((o) => Number(o.value) === env.dayLength)) day.add(new Option(`${formatNumber(env.dayLength)} s`, String(env.dayLength)));
+    day.value = String(env.dayLength);
+    $(this.root, '#env-sun-value').textContent = `${formatNumber(env.sun)} W/m²`;
+    $(this.root, '#env-wind-value').textContent = env.wind === 0 ? 'Flaute' : `${formatNumber(Math.abs(env.wind))} m/s ${env.wind > 0 ? '→' : '←'}`;
+  }
+
   private async openMenu(): Promise<void> {
     this.toggleSheet('#sheet-menu');
+    this.syncEnvironment(this.sim.settings);
     $<HTMLInputElement>(this.root, '#ambient').checked = this.sim.settings.ambientExchange;
     $<HTMLInputElement>(this.root, '#surface').checked = this.sim.settings.surfaceCooling;
     $<HTMLInputElement>(this.root, '#vent').checked = this.sim.settings.ventExhaust;
@@ -1214,7 +1250,7 @@ export class App {
           const preset = WORLD_PRESETS[Number($<HTMLSelectElement>(this.root, '#new-size').value)] ?? WORLD_PRESETS[1];
           const seedText = $<HTMLInputElement>(this.root, '#new-seed').value.trim();
           const seed = seedText === '' ? randomSeed() : Number.parseInt(seedText, 10) >>> 0;
-          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling, ventExhaust: this.settings.ventExhaust } }));
+          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling, ventExhaust: this.settings.ventExhaust, sun: this.settings.sun, dayLength: this.settings.dayLength, wind: this.settings.wind } }));
           this.toast(`Leere Welt ${preset.width} × ${preset.height}, Seed ${seed}`);
           this.closeSheets();
           return;
@@ -1418,7 +1454,7 @@ export class App {
     ($(this.root, '#btn-redo') as HTMLButtonElement).disabled = !this.sim.history.canRedo;
     this.updateFitButton();
     const tps = playing ? `${this.loop.tps.toFixed(0)} T/s` : 'Pause';
-    $(this.root, '#stats').textContent = `${tps} · ${this.loop.fps.toFixed(0)} FPS${this.loop.overloaded ? ' · überlastet' : ''}`;
+    $(this.root, '#stats').textContent = `${tps} · ${this.loop.fps.toFixed(0)} FPS${this.loop.overloaded ? ' · überlastet' : ''}${this.environmentLabel()}`;
     $(this.root, '#stats').title = `Tick ${this.sim.tick} · Modellzeit ${this.sim.timeS.toFixed(1)} s`;
     if (this.settings.viewMode === 'electric') {
       const leg = $(this.root, '.legend-electric');
@@ -1629,7 +1665,7 @@ export class App {
       if (def.model === 'voltmeter') rows.push(`<dt>Messwert</dt><dd><strong>${r.reading === null ? '—' : `${si(r.reading)} V`}</strong></dd>`);
       else if (def.model === 'ammeter') rows.push(`<dt>Messwert</dt><dd><strong>${si(r.i)} A</strong> (links → rechts)</dd>`);
       if (def.model !== 'voltmeter') {
-        const src = def.model === 'source' || def.model === 'battery';
+        const src = def.model === 'source' || def.model === 'battery' || def.model === 'solar';
         rows.push(`<dt>Spannung</dt><dd>${si(src ? r.u : Math.abs(r.u))} V</dd>`);
         rows.push(`<dt>Strom</dt><dd>${si(src ? r.i : Math.abs(r.i))} A</dd>`);
         rows.push(src ? `<dt>Abgabe</dt><dd>${si(-r.p)} W</dd>` : `<dt>Leistung</dt><dd>${si(r.p)} W</dd>`);
@@ -1637,6 +1673,13 @@ export class App {
       }
       if (def.model === 'lamp') rows.push(`<dt>Helligkeit</dt><dd>${Math.round(Math.max(0, r.p / comp.params.ratedPower!) * 100)} % von Pₙ</dd>`);
       if (def.model === 'lamp' || def.model === 'heater') rows.push(`<dt>Widerstand</dt><dd>${si((comp.params.ratedVoltage! ** 2) / comp.params.ratedPower!)} Ω</dd>`);
+    }
+    const nature = this.sim.nature.get(comp.id);
+    if (nature && !comp.broken) {
+      const env = this.sim.settings;
+      if (def.model === 'solar') rows.push(`<dt>Licht</dt><dd>${si(sunlight(env, this.sim.timeS))} W/m², davon ${Math.round(nature.exposure * 100)} % frei</dd>`);
+      if (def.model === 'windrotor') rows.push(`<dt>Wind</dt><dd>${si(Math.abs(env.wind))} m/s, Rotor zu ${Math.round(nature.exposure * 100)} % frei</dd>`);
+      rows.push(`<dt>Verfügbar</dt><dd>${si(nature.power)} W</dd>`);
     }
     const sides = shaftSides(def.model);
     if (isFluidModel(def.model)) rows.push(...this.fluidRows(comp));
@@ -1681,9 +1724,30 @@ export class App {
     const p = comp.params;
     const r = this.sim.electric.results.get(comp.id);
     const f = this.sim.fluid.results.get(comp.id);
+    if (comp.broken && comp.key === 'led') return 'Durchgebrannt: zu viel Strom. Entfernen, neu setzen und einen Widerstand in Reihe schalten (an 12 V etwa 1000 Ω).';
     if (comp.broken) return def.model === 'heater' ? 'Durchgebrannt. Heizelemente müssen ganz im Wasser liegen, sonst werden sie zu heiß. Entfernen und neu setzen.' : null;
     const w = Math.abs(comp.omega[0]);
+    const nature = this.sim.nature.get(comp.id);
+    if (nature && def.model === 'solar') {
+      if (this.sim.settings.sun === 0) return 'Keine Sonne. Im Weltmenü unter „Umwelt“ einstellen.';
+      if (sunlight(this.sim.settings, this.sim.timeS) === 0) return 'Es ist Nacht.';
+      if (nature.exposure < 0.5) return 'Steht im Schatten. Darüber muss der Himmel frei sein.';
+    }
+    if (nature && def.model === 'windrotor') {
+      if (this.sim.settings.wind === 0) return 'Kein Wind. Im Weltmenü unter „Umwelt“ einstellen.';
+      if (nature.exposure < 0.5) return `Steht im Windschatten. ${this.sim.settings.wind > 0 ? 'Links' : 'Rechts'} davor braucht es ${WIND_SHADOW} freie Zellen.`;
+    }
     if (def.model === 'pump' && f) {
+      if (comp.key === 'compressor' && w > 1) {
+        const end = ports(def, comp)[comp.omega[0] > 0 ? 0 : 1]!.outward[0]!;
+        const c = this.sim.content;
+        const i = c.inBounds(...end) ? c.index(...end) : -1;
+        if (i >= 0 && c.mass[i]! > 0) {
+          const m = this.registry.get(c.material[i]!);
+          if (m.phase === 'liquid') return 'Saugt Flüssigkeit an. Das Saugrohr muss oben in der Kammer enden, wo der Dampf steht.';
+          if (m.id === this.registry.airId) return 'Saugt Luft an. Bleibt das so, ist die Kammer undicht oder leer.';
+        }
+      }
       const top = (p.maxPressure! * 1e3 * w) / (PUMP_RATED_RPM * RPM);
       const lift = Math.sign(comp.omega[0]) * (f.pb - f.pa);
       if (w < 1) return 'Pumpe steht. Sie braucht eine Welle, die sich dreht.';
@@ -1868,15 +1932,17 @@ export class App {
         <tr><td>Oberflächen (${this.sim.settings.surfaceCooling ? 'kühlen an 20 °C' : 'aus'})</td><td>${kJ(l.energySurface, true)}</td></tr>
         <tr><td>Netzteile (extern)</td><td>${kJ(l.energySupply, true)}</td></tr>
         <tr><td>Antriebe (extern)</td><td>${kJ(l.energyDrive, true)}</td></tr>
+        <tr><td>Sonne und Wind</td><td>${kJ(l.energyNature, true)}</td></tr>
         <tr><td>Umgebungsluft an Rohrenden</td><td>${kJ(l.energyAmbientAir, true)}</td></tr>
-        <tr><td>Schwerkraft und Wasserstand in Rohren</td><td>${kJ(l.energyHead, true)}</td></tr>
+        <tr><td>Schwerkraft (Rohre, Wasserräder)</td><td>${kJ(l.energyHead, true)}</td></tr>
         <tr><td>Abweichung</td><td class="${eOk ? 'ok' : 'bad'}">${eRes.toExponential(2)} J (${eRel.toExponential(1)})</td></tr>
       </tbody></table>
-      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}, die Drehung ${kJ(l.energyKinetic)}, die Druckbehälter ${kJ(l.energyPressure)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Oberflächen + Netzteile + Antriebe + Umgebungsluft + Schwerkraft.</p>
+      <p class="meta">Aktuell enthält davon der Batteriespeicher ${kJ(l.energyStored)}, die Drehung ${kJ(l.energyKinetic)}, die Druckbehälter ${kJ(l.energyPressure)}. Chemisch freigesetzt: ${kJ(l.chemicalReleased)} · davon als Abgas abgeführt: ${kJ(l.exhaustLoss)}. Es gilt E = Start + Werkzeuge + Verbrennung + Grenzen + Oberflächen + Netzteile + Antriebe + Sonne und Wind + Umgebungsluft + Schwerkraft.</p>
       <h4>Elektrik</h4>
       <table class="kv"><tbody>
         <tr><td>Netzteile geben ab</td><td>${si(this.sim.electric.totals.supplyW)} W</td></tr>
         <tr><td>Batterien geben ab (chemisch)</td><td>${si(this.sim.electric.totals.batteryW)} W</td></tr>
+        <tr><td>Sonne und Wind liefern</td><td>${si(this.sim.electric.totals.natureW)} W</td></tr>
         <tr><td>Verlustwärme in Bauteilen</td><td>${si(this.sim.electric.totals.lossW)} W</td></tr>
         <tr><td>Elektrische Wärme gesamt</td><td>${kJ(l.electricHeat)}</td></tr>
         <tr><td>Bauteile · Netzknoten</td><td>${this.sim.components.length} · ${this.sim.electric.nodeCount}</td></tr>
@@ -2056,6 +2122,9 @@ function loadSettings(): Settings {
       eraseTech: p.eraseTech === true,
       surfaceCooling: p.surfaceCooling !== false,
       ventExhaust: p.ventExhaust !== false,
+      sun: typeof p.sun === 'number' && p.sun >= 0 && p.sun <= MAX_SUN ? p.sun : DEFAULT_SETTINGS.sun,
+      dayLength: typeof p.dayLength === 'number' && p.dayLength >= 0 && p.dayLength <= MAX_DAY ? p.dayLength : DEFAULT_SETTINGS.dayLength,
+      wind: typeof p.wind === 'number' && Math.abs(p.wind) <= MAX_WIND ? p.wind : DEFAULT_SETTINGS.wind,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -2148,6 +2217,13 @@ function layoutHtml(): string {
       <div class="row"><button data-action="export">Exportieren</button><button data-action="import">Importieren</button><button data-action="clear" class="danger">Welt leeren</button></div>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
       <p class="meta">Lokale Daten können vom Browser (insbesondere iOS) entfernt werden. Exportieren dient als Backup.</p>
+      <h4>Umwelt</h4>
+      <label class="env"><span>Sonne</span><input id="env-sun" type="range" min="0" max="${MAX_SUN}" step="50"><output id="env-sun-value"></output></label>
+      <label class="env"><span>Wind</span><input id="env-wind" type="range" min="${-MAX_WIND}" max="${MAX_WIND}" step="1"><output id="env-wind-value"></output></label>
+      <label class="env"><span>Tag und Nacht</span><select id="env-dayLength"><option value="0">immer Mittag</option><option value="60">1 Minute</option><option value="300">5 Minuten</option><option value="1200">20 Minuten</option></select></label>
+      <p class="meta">Wirkt nur auf Solarzellen und Windräder. Das Licht fällt senkrecht von oben.</p>
+      <h4>So geht’s</h4>
+      ${GUIDES.map((g) => `<details class="guide"><summary>${g.title}</summary>${g.html}</details>`).join('')}
       <h4>Thermik</h4>
       <label class="check"><input id="vent" type="checkbox"> Rauch und Abgas ziehen am oberen Rand ab</label>
       <label class="check"><input id="surface" type="checkbox"> Oberflächen geben Wärme an 20 °C Umgebung ab</label>
@@ -2155,6 +2231,7 @@ function layoutHtml(): string {
       <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
       <p class="meta">Aus: wärmedicht (adiabat). Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht. Beide Optionen gelten für diese Welt und als Voreinstellung für neue Welten.</p>
       <h4>Modellstand</h4>
+      <p class="meta">M8 Umwelt: Solarzelle, Windrad, Wasserrad, Diode, Leuchtdiode, Kleingenerator, Verdichter und Expansionsventil. Sonne erwärmt keine Stoffe, Wind bewegt keine Stoffe.</p>
       <p class="meta">M8 Stoffe: Kohle, Brenngas, Wasserstoff, Sauerstoff, Alkohol, Kältemittel, Eisen, Aluminium, Blei. Gaszellen enthalten verdichtetes Gas (20 Zellvolumen); Sauerstoff wird nicht verbraucht.</p>
       <p class="meta">M7 Automation: Sensoren, Schwellwertschalter, Regler, Logik, Zeitglied, Zähler, Signalleitungen auf Schalter, Ventil, Antrieb, Kupplung, Bremse und Netzteil; Diagramm; Kühler mit Lüfter. Messwerte sind mit ${String(SIGNAL_SMOOTHING).replace('.', ',')} s geglättet. M6 Integrierte Anlagen: Druck in geschlossenen Räumen, druckabhängiger Siedepunkt, Turbine für Dampf, Wasser und Luft, Wärmetauscher. M5 Rohre und Ebenen: Leitungen, Wellen, Rohre und Bauteile liegen hinter dem Material; Fluidnetz mit Druck, Durchfluss, Pumpe, Ventilen und Druckbehälter. M4 Mechanik: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; gekoppelt mit der Elektrik gelöst. M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Stahl, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: frei bewegliche Körper, platzende Kessel und Rohre, Konvektion als Luftströmung, Wechselstrom.</p>
     </div>

@@ -130,6 +130,18 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | X7 | **Nur Eisen, Aluminium und Blei schmelzen.** Stahl, Kupfer und Glas bleiben fest, Legierungen gibt es nicht. | Stahl ist der Werkstoff für heiße Kessel und Tiegel. |
 | X8 | **Rückströmendes Gas in einer Pumpe** kostet keine Verdichtungsarbeit; der Wirkungsgrad der Verdichtung ist 1. | Kühlkreise sind etwas zu sparsam, bleiben aber unter dem Carnot-Limit. |
 
+## M8 – Sonne, Wind, Wasser
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| N1 | **Fläche von Solarzelle und Rotor ist ein Parameter** (Standard 0,1 und 0,3 m²), nicht die gezeichnete Größe. | Die Welt ist nur 1 cm tief; maßstäblich gäbe es Milliwatt. |
+| N2 | **Sonne erwärmt nichts,** auch nicht die Solarzelle. Nicht genutztes Licht wird nicht gebucht. | Keine Solarthermie, keine Tageswärme. |
+| N3 | **Licht fällt immer senkrecht,** ohne Streuung und Spiegelung. | Schatten liegt genau unter dem Hindernis. |
+| N4 | **Wind bewegt keine Stoffe** und wirkt nur auf Windräder. Windschatten reicht 20 Zellen und endet dann abrupt. | Rauch weht nicht weg. |
+| N5 | **Das Wasserrad bremst das Wasser nicht.** Es entnimmt höchstens die Fallenergie im Bereich 5 × 5 Zellen; jede Zelle zählt nur für ein Rad. | Leistung im Milliwattbereich. Das Raster kennt keine Lageenergie (F7), deshalb steht der Betrag unter „Schwerkraft“. |
+| N6 | **Solarkennlinie stückweise linear,** ohne Temperatureinfluss, mit eingebauter Sperrdiode. | Bestpunkt genau bei Nennspannung. |
+| N7 | **Diode mit fester Flussspannung,** ohne Durchbruch in Sperrrichtung. | Zenerdioden gibt es nicht. |
+
 ## Bedienung / Plattform
 
 - Undo stellt den Weltzustand *vor* der Operation wieder her, inklusive der seither gelaufenen Simulation (kein Rückwärtsrechnen von Physikticks). Max. 30 Schritte; nicht gespeichert.

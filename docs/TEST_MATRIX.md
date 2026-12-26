@@ -53,6 +53,7 @@ Abnahmetests der Bible §14 und weitere Kerntests. Status: ✅ automatisiert und
 | Signale | `tests/integration/signal.test.ts` | Hysterese, Logik, Zeitglied, PI-Regler, abgelehnte Verbindungen, fehlendes Signal, Kühler mit und ohne Lüfter, Speichern/Laden |
 | Geregelter Kreislauf | `tests/integration/automation.test.ts` | Druck, Füllstand und Lampe bleiben im Rahmen, keine überhitzten Rohrzellen, Bilanz geschlossen |
 | Stoffe | `tests/integration/substances.test.ts` | Kohlebett, Schmelzen mit und ohne Sauerstoff, Verpuffung im dichten Raum, Alkoholdampf und Brennstoffrest, Siedekurven, Kühlkreis unter dem Carnot-Limit, Verdichtungsarbeit, Abgasabzug, Zufallswelten mit allen Stoffen |
+| Sonne, Wind, Wasser | `tests/integration/nature.test.ts`, `tests/e2e/nature.spec.ts` | Lichtleistung, Schatten, Nacht, Parallelschaltung, Diode, Leuchtdiode, Windschatten, Betz-Grenze, Wasserrad gegen Fallenergie, bitgleiches Laden, Zufallsnetze, Bedienung |
 | E2E Steuerung | `tests/e2e/signal.spec.ts` | Signalleitung ziehen und antippen, ungeeignete Verbindung abgelehnt, Diagramm |
 | E2E Anlagen | `tests/e2e/plant.spec.ts` | Kessel zeichnen, Raum und Druck im Inspektor, Fluidansicht, Turbine und Wärmetauscher platzieren und öffnen |
 | Ebenen | `tests/integration/layers.test.ts` | Kabel durch Kesselwand, Strom nur in der Technik, Radierer je Ebene, unpassende Ebenen, Heizelement hinter Wasser, Rohrinhalt erwärmt Wasser, Umwandlung v4 → v5, ungültige v5-Dateien |

@@ -1,6 +1,6 @@
 import { MATERIALS } from '../../content/materials';
 import { CONTACT_RULES } from '../../content/materials/reactions';
-import { FUSE_TRIP_TICKS } from '../../content/components';
+import { FUSE_TRIP_TICKS, LED_BURNOUT } from '../../content/components';
 import { ComponentCatalog, getDefaultCatalog } from '../electric/catalog';
 import { ElectricNetwork, noTotals } from '../electric/network';
 import { FluidNetwork, tankEnergy, type FluidState, type FluidWorld } from '../fluid/network';
@@ -17,13 +17,14 @@ import { MAX_CHANNELS, Recorder } from '../telemetry/recorder';
 import { MaterialLedger } from '../telemetry/ledger';
 import { addLink, isActuator, linkProblem, releaseActuator, sampleSignals, signalOutputs, stepSignals } from '../signal/network';
 import { buildConductanceTable, buildSurfaceTable, stepConduction, type TechThermal } from '../thermal/conduction';
+import { stepWaterWheels, updateNature, MAX_DAY, MAX_SUN, MAX_WIND, type Environment, type NatureInput } from '../environment/nature';
 import { addEnergy, cellEnergy, createTally, totalEnergy, totalMass, type ConversionTally } from '../thermal/energy';
 import type { LayerId, WorldCommand } from './commands';
 import { History } from './history';
 import { Rng, hash2 } from './rng';
 import { MODEL } from './units';
 
-export interface WorldSettings {
+export interface WorldSettings extends Environment {
   /** Randzellen tauschen Wärme mit einer Umgebung von MODEL.ambientK aus (Standard: aus = adiabat). */
   ambientExchange: boolean;
   /** Oberflächen geben Wärme an die Umgebung (MODEL.ambientK) ab (Standard im Kern: aus). */
@@ -122,6 +123,9 @@ export class Simulation {
   private readonly scratch: Float64Array;
   private readonly techDE: TechThermal['dE'];
   private readonly world: FluidWorld;
+  /** Angebot von Sonne, Wind und fallendem Wasser je Bauteil. */
+  readonly nature = new Map<number, NatureInput>();
+  private readonly fall: Float64Array;
   /** Belegte Technikzellen, nach Eingriffen neu bestimmt. */
   private elCells: number[] = [];
   private mechCells: number[] = [];
@@ -146,12 +150,13 @@ export class Simulation {
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
     this.seed = opts.seed >>> 0;
     this.rng = new Rng(this.seed);
-    this.settings = { ambientExchange: opts.settings?.ambientExchange ?? false, surfaceCooling: opts.settings?.surfaceCooling ?? false, ventExhaust: opts.settings?.ventExhaust ?? false };
+    this.settings = { ambientExchange: opts.settings?.ambientExchange ?? false, surfaceCooling: opts.settings?.surfaceCooling ?? false, ventExhaust: opts.settings?.ventExhaust ?? false, sun: opts.settings?.sun ?? 0, dayLength: opts.settings?.dayLength ?? 0, wind: opts.settings?.wind ?? 0 };
     this.ledger = new MaterialLedger(this.registry.count);
     this.reactions = createTally(this.registry.count);
     this.conductance = buildConductanceTable(this.registry);
     this.surface = buildSurfaceTable(this.registry);
     this.scratch = new Float64Array(this.grid.size);
+    this.fall = new Float64Array(this.grid.size);
     this.techDE = { el: new Float64Array(this.grid.size), mech: new Float64Array(this.grid.size), content: new Float64Array(this.grid.size) };
     this.resetBalances();
   }
@@ -245,7 +250,10 @@ export class Simulation {
     const g = this.grid;
     const reg = this.registry;
     const before = this.reactions.materialDelta.slice();
-    stepMovement(g, reg, this.rng, this.tick);
+    const wheels = this.components.some((c) => this.catalog.def(c.key).model === 'waterwheel');
+    if (wheels) this.fall.fill(0);
+    stepMovement(g, reg, this.rng, this.tick, wheels ? this.fall : null);
+    if (wheels) stepWaterWheels(this.nature, this.components, (k) => this.catalog.def(k), this.fall, g);
     stepContactReactions(g, reg, this.rng, this.tick, this.reactions);
     const comb = stepCombustion(g, reg, this.rng, this.reactions, this.rooms);
     if (this.settings.ventExhaust) ventExhaust(g, reg, this.ledger);
@@ -378,6 +386,9 @@ export class Simulation {
         if (c.ambientExchange !== undefined) this.settings.ambientExchange = c.ambientExchange;
         if (c.surfaceCooling !== undefined) this.settings.surfaceCooling = c.surfaceCooling;
         if (c.ventExhaust !== undefined) this.settings.ventExhaust = c.ventExhaust;
+        if (c.sun !== undefined && Number.isFinite(c.sun)) this.settings.sun = Math.min(MAX_SUN, Math.max(0, c.sun));
+        if (c.dayLength !== undefined && Number.isFinite(c.dayLength)) this.settings.dayLength = Math.min(MAX_DAY, Math.max(0, c.dayLength));
+        if (c.wind !== undefined && Number.isFinite(c.wind)) this.settings.wind = Math.min(MAX_WIND, Math.max(-MAX_WIND, c.wind));
         return;
       case 'place-component':
         this.placeComponent(c.key, c.x, c.y, c.rot);
@@ -701,7 +712,8 @@ export class Simulation {
     this.ensureFluid();
     this.world.tick = this.tick;
     const pumps = this.fluid.prepare(this.world, this.electric, MODEL.dtS);
-    this.electric.solve(this.components, this.catalog, MODEL.dtS, pumps);
+    updateNature(this.nature, this.components, (k) => this.catalog.def(k), this.settings, this.timeS, this.grid, this.el, this.registry);
+    this.electric.solve(this.components, this.catalog, MODEL.dtS, pumps, this.nature);
     this.fluid.finish(this.electric);
   }
 
@@ -825,6 +837,10 @@ export class Simulation {
         l.electricHeat += heatJ - r.frictionHeat * dt;
         l.frictionHeat += r.frictionHeat * dt;
       }
+      if (def.model === 'diode' && c.params.ratedCurrent !== undefined && !c.broken) {
+        c.overTicks = r.i > LED_BURNOUT * c.params.ratedCurrent ? c.overTicks + 1 : 0;
+        if (c.overTicks >= FUSE_TRIP_TICKS) c.broken = true;
+      }
       if (def.model === 'fuse' && !c.blown) {
         if (Math.abs(r.i) > c.params.ratedCurrent!) {
           c.overTicks++;
@@ -835,6 +851,8 @@ export class Simulation {
     this.stepShafts();
     l.energySupply += this.electric.totals.supplyW * dt;
     l.energyDrive += this.electric.totals.driveW * dt;
+    l.energyNature += this.electric.totals.natureW * dt;
+    l.energyHead += this.electric.totals.fallW * dt;
     this.fluid.step(this.world, l, this.reactions, this.components, dt);
   }
 

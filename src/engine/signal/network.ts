@@ -65,6 +65,7 @@ export function signalOutputs(def: ComponentDefinition): readonly SignalOutput[]
     case 'lamp':
     case 'heater':
     case 'source':
+    case 'solar':
       return [{ label: 'Leistung', unit: 'W', kind: 'value' }];
     case 'battery':
       return [{ label: 'Ladung', unit: '%', kind: 'value' }];
@@ -295,6 +296,7 @@ function measure(sim: Simulation, c: ComponentInstance, model: ElectricModel, ou
     case 'heater':
       return valid ? valid.p : null;
     case 'source':
+    case 'solar':
       return valid ? -valid.p : null;
     case 'battery':
       return (c.charge / (c.params.capacityWh! * 3600)) * 100;

@@ -142,3 +142,26 @@ export function fridge(): { sim: Simulation; cooler: number } {
   turnOn(sim, drive);
   return { sim, cooler };
 }
+
+/** Kühlkreis nach der Anleitung im Weltmenü: nur Standardwerte, links ein Wasserbecken an der Kammerwand. */
+export function coolingLoop(sim = makeSim(80, 60)): { sim: Simulation; drive: number } {
+  sim.settings.surfaceCooling = true;
+  box(sim, 'metal', 8, 18, 22, 34);
+  box(sim, 'air', 9, 19, 21, 33);
+  box(sim, 'refrigerant', 9, 23, 21, 33);
+  box(sim, 'insulator', 2, 22, 7, 34);
+  box(sim, 'water', 4, 22, 7, 32);
+  line(sim, 'pipe', [15, 20], [15, 10], [28, 10]);
+  place(sim, 'compressor', 30, 10);
+  line(sim, 'pipe', [32, 10], [40, 10]);
+  place(sim, 'cooler', 42, 10);
+  place(sim, 'supply', 42, 2);
+  wire(sim, [44, 2], [46, 2], [46, 7], [42, 7], [42, 9]);
+  wire(sim, [40, 2], [37, 2], [37, 13], [42, 13], [42, 11]);
+  line(sim, 'pipe', [44, 10], [50, 10], [50, 42], [36, 42]);
+  place(sim, 'expansion', 34, 42, 2);
+  line(sim, 'pipe', [32, 42], [15, 42], [15, 32]);
+  const drive = place(sim, 'drive', 30, 4, 1);
+  line(sim, 'shaft', [30, 9], [30, 6]);
+  return { sim, drive };
+}

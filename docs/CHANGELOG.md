@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.8.0] – 2026-12-26 – M8 Teil 1: Stoffe (zur Abnahme)
+## [0.9.0] – 2026-12-26 – M8 Teil 2: Sonne, Wind, Wasser (zur Abnahme)
+
+### Hinzugefügt
+- Solarzelle, Windrad, Wasserrad, Kleingenerator, Diode und Leuchtdiode.
+- Umwelt je Welt: Sonne, Tag und Nacht, Wind (Weltmenü). Schatten und Windschatten entstehen aus dem, was gebaut ist.
+- Verdichter und Expansionsventil: Pumpe und Überdruckventil mit Startwerten für den Kühlkreis.
+- Bauanleitungen mit Schaltbild im Weltmenü („So geht’s“).
+- Hinweise im Inspektor: Schatten, Nacht, Flaute, Windschatten, Verdichter saugt Flüssigkeit oder Luft an, Leuchtdiode durchgebrannt.
+- Speicherformat v9 (v1–v8 werden weiter gelesen; ältere Welten haben keine Sonne und keinen Wind).
+
+## [0.8.0] – 2026-12-26 – M8 Teil 1: Stoffe (abgenommen)
 
 ### Hinzugefügt
 - Neue Stoffe: Kohle, Brenngas, Wasserstoff, Sauerstoff, Alkohol, Kältemittel, Eisen, Aluminium und Blei; dazu ihre Dämpfe, Schmelzen und Abgas, die durch Erwärmen oder Verbrennen entstehen.

@@ -86,6 +86,8 @@ export interface MaterialDefinition {
   gasVolume?: number;
   /** Oxidationsmittel: Abbrandgeschwindigkeit gegenüber Luft (Standard 1). */
   oxidizerStrength?: number;
+  /** Lichtdurchlässigkeit einer Zelle 0 … 1 (Standard: Gas 1, Flüssigkeit 0,95, sonst 0). */
+  light?: number;
   /** Kurze Beschreibung des Modellverhaltens für den Inspektor. */
   description: string;
 }

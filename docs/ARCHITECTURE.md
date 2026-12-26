@@ -116,7 +116,7 @@ Ein einziger `Rng` (xorshift128) im Kern; sein Zustand wird gespeichert. Kosmeti
 
 ## Speicherung
 
-`SaveFileV8` (v1–v7 werden gelesen; v8 ergänzt die Einstellung für den Abgasabzug, v7 ergänzt Signalverbindungen und -zustände, v6 führt Turbine und Wärmetauscher ein, das Format ist sonst wie v5; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
+`SaveFileV9` (v1–v8 werden gelesen; v9 ergänzt Sonne, Tageslänge und Wind, v8 ergänzt die Einstellung für den Abgasabzug, v7 ergänzt Signalverbindungen und -zustände, v6 führt Turbine und Wärmetauscher ein, das Format ist sonst wie v5; v4 ergänzte Drehzahlen, v5 Technik-Ebenen als Zellenlisten, Strömungszustand und Behälterinhalt) (JSON): Größe, Seed, Tick, RNG-Zustand, Einstellungen (Randaustausch), Materialschlüsseltabelle (erlaubt Umnummerierung), Zellfelder als Base64 (Temperatur, latente Wärme, Masse als Float64), Bestands-, Massen- und Energiebilanz sowie Zähler, ab v3 Bauteile (Schlüssel, Lage, Drehung, Parameter, Zustand, Ladung). Bauteile werden beim Laden gegen das Raster geprüft (Gehäusezellen, keine Überlappung, Parameterbereiche). Import validiert Format, Version (zukünftige werden abgelehnt), Größen, IDs, Temperatur > 0, latente Wärme endlich, Masse > 0, Bilanzwerte endlich (inkonsistente Bilanzen werden neu aufgesetzt) und Dateigröße (≤ 64 MiB Zeichen). v1-Spielstände werden migriert: Masse und Temperatur aus den Zeichenwerten der Materialien, Bilanzen ab Ladezeitpunkt. Undo-Historie wird nicht gespeichert.
 
 IndexedDB-Store `worlds` hält benannte Spielstände und den Autosave (alle 30 s bei Änderungen, beim Verstecken der Seite). Einstellungen (Werkzeug, Material, Größe, Tempo, Ansicht, Randaustausch für neue Welten) in `localStorage`.
 
@@ -132,3 +132,7 @@ Der Renderer zeichnet zuerst den Vordergrund deckend, darüber die Technik und z
 
 - Neue Stufen in `Simulation.step()` zwischen Reaktionen und Telemetrie.
 - Bauteile mit Ports (`PortKind`) als eigener Zustandsspeicher außerhalb des Rasters; Kopplung über eine zentrale Buchungsstufe (Bible §15 „Modulgrenzen“).
+
+## Umwelt (M8)
+
+`src/engine/environment/nature.ts` berechnet je Bauteil, was Sonne, Wind und fallendes Material anbieten (`Simulation.nature`). Das Netz löst damit Solarzelle, Windrad und Wasserrad zusammen mit allen anderen Bauteilen. Bauanleitungen liegen als Text in `src/app/guides.ts`.

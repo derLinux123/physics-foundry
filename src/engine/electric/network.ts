@@ -1,8 +1,9 @@
-import { AMMETER_RESISTANCE, FUSE_RESISTANCE, GEAR_COMPLIANCE, PUMP_FRICTION, TURBINE_FRICTION, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
+import { AMMETER_RESISTANCE, BLOCKING_CONDUCTANCE, ROTOR_FRICTION, FUSE_RESISTANCE, GEAR_COMPLIANCE, PUMP_FRICTION, TURBINE_FRICTION, SLIP_TOLERANCE, SWITCH_RESISTANCE } from '../../content/components';
 import type { WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 import { solveLinear } from './linear';
 import { MODEL } from '../core/units';
+import type { NatureInput } from '../environment/nature';
 import { ports, shaftSides, sideInertia, type ComponentDefinition, type ComponentInstance, type ComponentResult, type ComponentStatus, type PortKind } from './types';
 
 export interface ComponentCatalog {
@@ -18,11 +19,15 @@ export interface ElectricTotals {
   lossW: number;
   /** Von externen Antrieben an Wellen abgegebene Leistung (W). */
   driveW: number;
+  /** Von Sonne und Wind an Bauteile abgegebene Leistung (W, negativ: an die Luft zurück). */
+  natureW: number;
+  /** Vom Gewicht fallenden Materials an Wasserräder abgegebene Leistung (W). */
+  fallW: number;
   /** Mechanische Verlustleistung: Reibung, Schlupf, Getriebe, Lasten (W, nicht in lossW). */
   frictionW: number;
 }
 
-export const noTotals = (): ElectricTotals => ({ supplyW: 0, batteryW: 0, lossW: 0, driveW: 0, frictionW: 0 });
+export const noTotals = (): ElectricTotals => ({ supplyW: 0, batteryW: 0, lossW: 0, driveW: 0, natureW: 0, fallW: 0, frictionW: 0 });
 
 /**
  * Rückwirkung des Fluidnetzes auf die Wellen von Pumpen und Turbinen (Reihenfolge comps):
@@ -53,6 +58,8 @@ type MechBranch =
   | { kind: 'F'; comp: number; p: number; q: number; target: number; limit: number; role: 'drive' | 'loss' | 'clutch' }
   /** Viskose Last: Moment auf p = −d·ω. */
   | { kind: 'D'; comp: number; p: number; d: number }
+  /** Rotor und Wasserrad: Moment auf p = d·(limit − ω), höchste Leistung bei halber Leerlaufdrehzahl. */
+  | { kind: 'W'; comp: number; p: number; d: number; limit: number }
   /** Getriebe: ω(p) = n·ω(q), Moment τ aus p, n·τ·η nach q (bzw. n·τ/η bei Rückspeisung). */
   | { kind: 'Z'; comp: number; p: number; q: number; n: number; eff: number };
 
@@ -61,6 +68,8 @@ type FrictionMode = 'lin' | '+' | '-';
 type GearMode = 'fwd' | 'back' | 'ideal';
 
 type SourceMode = 'cv' | 'cc+' | 'cc-';
+/** Diode und Solarzelle: leitend (auf der Kennlinie), gesperrt oder (Solarzelle) im Kurzschlussstrom. */
+type ValveMode = 'on' | 'off' | 'short';
 
 /**
  * Gleichstromnetz (M3).
@@ -274,12 +283,13 @@ export class ElectricNetwork {
    * Löst das Netz für den aktuellen Bauteilzustand. dt dient nur der Prüfung, ob eine
    * Batterie im nächsten Tick genug Ladung hat; es wird nichts gebucht.
    */
-  solve(comps: readonly ComponentInstance[], cat: ComponentCatalog, dt: number, pumps: PumpCoupling | null = null): ElectricTotals {
+  solve(comps: readonly ComponentInstance[], cat: ComponentCatalog, dt: number, pumps: PumpCoupling | null = null, nature: ReadonlyMap<number, NatureInput> = new Map()): ElectricTotals {
     this.solves++;
     const modes = new Map<number, SourceMode>();
     const empty = new Set<number>();
     this.updateInertia();
-    const mech = this.mechBranches(comps, cat);
+    const mech = this.mechBranches(comps, cat, nature);
+    const valves = new Map<number, ValveMode>();
     const w0 = this.shaftOmega;
     const slip = (br: MechBranch & { kind: 'F' }, w: Float64Array): number => br.target + (br.q >= 0 ? w[br.q]! : 0) - w[br.p]!;
     const friction = new Map<MechBranch, FrictionMode>();
@@ -295,12 +305,15 @@ export class ElectricNetwork {
     for (const c of comps) {
       const m = cat.def(c.key).model;
       if (m === 'source') modes.set(c.id, 'cv');
+      else if (m === 'diode' || m === 'solar') valves.set(c.id, m === 'solar' && !(nature.get(c.id)?.power ?? 0) ? 'off' : 'on');
     }
-    const run = (): ElectricTotals => this.solveOnce(comps, cat, modes, empty, mech, friction, gears, dt, pumps);
+    const run = (): ElectricTotals => this.solveOnce(comps, cat, modes, valves, nature, empty, mech, friction, gears, dt, pumps);
     let totals = run();
     let settled = false;
     for (let iter = 0; iter < MAX_MODE_ITERATIONS; iter++) {
       let changed = false;
+      // Nach einigen Durchläufen nur noch ein Zustand je Durchlauf (verhindert Pendeln).
+      const oneByOne = iter >= 10;
       for (const c of comps) {
         const def = cat.def(c.key);
         const r = this.results.get(c.id);
@@ -316,6 +329,13 @@ export class ElectricNetwork {
             modes.set(c.id, 'cv');
             changed = true;
           }
+        } else if (def.model === 'diode' || def.model === 'solar') {
+          if (oneByOne && changed) continue;
+          const next = valveMode(def.model, c.params, valves.get(c.id)!, r, nature.get(c.id)?.power ?? 0);
+          if (next !== valves.get(c.id)) {
+            valves.set(c.id, next);
+            changed = true;
+          }
         } else if (def.model === 'battery' && !empty.has(c.id)) {
           if (c.params.voltage! * r.i * dt > c.charge) {
             empty.add(c.id);
@@ -323,8 +343,7 @@ export class ElectricNetwork {
           }
         }
       }
-      // Mechanische Zustände; nach einigen Durchläufen nur noch einer je Durchlauf (verhindert Pendeln).
-      const oneByOne = iter >= 10;
+      // Mechanische Zustände
       for (const br of mech) {
         if (oneByOne && changed) break;
         if (br.kind === 'F') {
@@ -356,19 +375,20 @@ export class ElectricNetwork {
       }
       totals = run();
     }
-    if (!settled && mech.length > 0) {
+    if (!settled && (mech.length > 0 || valves.size > 0)) {
       // Keine eindeutigen Reibzustände gefunden: haftend und verlustfrei rechnen. Das kann ein
       // Momentlimit für einen Tick überschreiten, erzeugt aber nie Energie.
       this.unsettled++;
       for (const br of friction.keys()) friction.set(br, 'lin');
       for (const br of gears.keys()) gears.set(br, 'ideal');
+      for (const id of valves.keys()) valves.set(id, 'off');
       totals = run();
     }
     this.totals = totals;
     return totals;
   }
 
-  private mechBranches(comps: readonly ComponentInstance[], cat: ComponentCatalog): MechBranch[] {
+  private mechBranches(comps: readonly ComponentInstance[], cat: ComponentCatalog, nature: ReadonlyMap<number, NatureInput>): MechBranch[] {
     const out: MechBranch[] = [];
     for (const c of comps) {
       const mn = this.mechNodes.get(c.id);
@@ -382,7 +402,13 @@ export class ElectricNetwork {
       else if (model === 'bearing') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
       else if (model === 'pump') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: PUMP_FRICTION, role: 'loss' });
       else if (model === 'turbine') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: TURBINE_FRICTION, role: 'loss' });
+      else if (model === 'windrotor' || model === 'waterwheel') out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: ROTOR_FRICTION, role: 'loss' });
       if (c.broken) continue;
+      const n = nature.get(c.id);
+      if ((model === 'windrotor' || model === 'waterwheel') && n) {
+        if (n.damping > 0) out.push({ kind: 'W', comp, p, d: n.damping, limit: n.limit });
+        continue;
+      }
       if (model === 'brake' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.torque!, role: 'loss' });
       else if (model === 'drive' && c.closed) out.push({ kind: 'F', comp, p, q: -1, target: v.rpm! * c.control * RPM, limit: v.maxTorque!, role: 'drive' });
       else if (model === 'drive' && v.stop === 1) out.push({ kind: 'F', comp, p, q: -1, target: 0, limit: v.maxTorque!, role: 'loss' });
@@ -397,6 +423,8 @@ export class ElectricNetwork {
     comps: readonly ComponentInstance[],
     cat: ComponentCatalog,
     modes: Map<number, SourceMode>,
+    valves: ReadonlyMap<number, ValveMode>,
+    nature: ReadonlyMap<number, NatureInput>,
     empty: Set<number>,
     mech: readonly MechBranch[],
     friction: ReadonlyMap<MechBranch, FrictionMode>,
@@ -441,6 +469,27 @@ export class ElectricNetwork {
           branches.push({ kind: 'G', comp: c.id, a, b, g });
           branches.push({ kind: 'J', comp: c.id, a, b, j: voc * g });
           status.set(c.id, empty.has(c.id) ? 'empty' : 'ok');
+          break;
+        }
+        case 'diode': {
+          const mode = valves.get(c.id);
+          if (mode === 'on') {
+            const g = 1 / p.resistance!;
+            branches.push({ kind: 'G', comp: c.id, a, b, g });
+            branches.push({ kind: 'J', comp: c.id, a, b, j: -p.forwardVoltage! * g });
+          } else branches.push({ kind: 'G', comp: c.id, a, b, g: BLOCKING_CONDUCTANCE });
+          status.set(c.id, mode === 'on' ? 'ok' : 'open');
+          break;
+        }
+        case 'solar': {
+          const mode = valves.get(c.id);
+          const s = solarCurve(p, nature.get(c.id)?.power ?? 0);
+          if (mode === 'on') {
+            branches.push({ kind: 'G', comp: c.id, a, b, g: s.g });
+            branches.push({ kind: 'J', comp: c.id, a, b, j: s.open * s.g });
+          } else if (mode === 'short') branches.push({ kind: 'J', comp: c.id, a, b, j: s.current });
+          else branches.push({ kind: 'G', comp: c.id, a, b, g: BLOCKING_CONDUCTANCE });
+          status.set(c.id, mode === 'off' ? 'open' : 'ok');
           break;
         }
         case 'resistor':
@@ -491,7 +540,7 @@ export class ElectricNetwork {
       all.union(br.a, br.b);
       if (br.kind === 'M') all.union(br.a, n + br.m);
     }
-    for (const br of mech) if (br.kind !== 'D' && br.q >= 0) all.union(n + br.p, n + br.q);
+    for (const br of mech) if (br.kind !== 'D' && br.kind !== 'W' && br.q >= 0) all.union(n + br.p, n + br.q);
     const pumpShaft = pumps ? pumps.comps.map((id) => this.mechNodes.get(id)![0]!) : [];
     pumps?.B.forEach((row, i) => row.forEach((v, j) => {
       if (v !== 0) all.union(n + pumpShaft[i]!, n + pumpShaft[j]!);
@@ -602,6 +651,10 @@ export class ElectricNetwork {
       for (const br of gr.mech) {
         const p = widx.get(br.p)!;
         if (br.kind === 'D') add(p, p, br.d);
+        else if (br.kind === 'W') {
+          add(p, p, br.d);
+          addRhs(p, br.d * br.limit);
+        }
         else if (br.kind === 'F') {
           const q = br.q >= 0 ? widx.get(br.q)! : -1;
           const mode = friction.get(br)!;
@@ -650,6 +703,7 @@ export class ElectricNetwork {
       zb.forEach((br, k) => torque.set(br, x[zRow + k]!));
       for (const br of gr.mech) {
         if (br.kind === 'D') torque.set(br, -br.d * W1[br.p]!);
+        else if (br.kind === 'W') torque.set(br, br.d * (br.limit - W1[br.p]!));
         else if (br.kind === 'F') {
           const mode = friction.get(br)!;
           const s = br.target + (br.q >= 0 ? W1[br.q]! : 0) - W1[br.p]!;
@@ -716,6 +770,12 @@ export class ElectricNetwork {
         res.torque += T;
         res.mech += T * W1[pumpShaft[pk]!]!;
       }
+      if (def.model === 'diode') heat = -u * i;
+      if (def.model === 'solar' && valves.get(c.id) !== 'off') {
+        // Erzeugung ist entnommenes Licht; in Gegenrichtung gepolt wird die Leistung zu Wärme.
+        heat = Math.max(0, -u * i);
+        totals.natureW += Math.max(0, u * i);
+      }
       if (def.model === 'battery') heat = i * i * c.params.internalResistance!; // Thevenin-Verlust, nicht Norton
       for (const br of mechByComp.get(c.id) ?? []) {
         const T = torque.get(br) ?? 0;
@@ -733,6 +793,10 @@ export class ElectricNetwork {
           res.torque += T;
           res.mech += T * wp;
           if (br.kind === 'F' && br.role === 'drive') totals.driveW += T * wp;
+          else if (br.kind === 'W') {
+            if (def.model === 'waterwheel') totals.fallW += T * wp;
+            else totals.natureW += T * wp;
+          }
           else res.frictionHeat -= T * wp;
         }
       }
@@ -769,6 +833,33 @@ export class ElectricNetwork {
 }
 
 const MAX_MODE_ITERATIONS = 60;
+
+/** Leerlaufspannung der Solarzelle gegenüber der Nennspannung. */
+export const SOLAR_OPEN_FACTOR = 1.15;
+
+/**
+ * Kennlinie der Solarzelle: Kurzschlussstrom P/Uₙ bis zur Nennspannung, darüber fällt der Strom
+ * linear bis zur Leerlaufspannung. Die Leistung P gibt es genau bei Nennspannung, sonst weniger.
+ */
+function solarCurve(p: Record<string, number>, power: number): { current: number; open: number; g: number } {
+  const v = p.ratedVoltage!;
+  const current = power / v;
+  return { current, open: SOLAR_OPEN_FACTOR * v, g: current / ((SOLAR_OPEN_FACTOR - 1) * v) };
+}
+
+function valveMode(model: 'diode' | 'solar', p: Record<string, number>, mode: ValveMode, r: ComponentResult, power: number): ValveMode {
+  if (model === 'diode') {
+    const vf = p.forwardVoltage!;
+    if (mode === 'on') return r.i < -1e-9 ? 'off' : 'on';
+    return -r.u > vf * (1 + 1e-9) + 1e-9 ? 'on' : 'off';
+  }
+  if (power <= 0) return 'off';
+  const s = solarCurve(p, power);
+  if (mode === 'on') return r.i < -1e-9 ? 'off' : r.i > s.current * (1 + 1e-9) ? 'short' : 'on';
+  if (mode === 'short') return r.u > p.ratedVoltage! * (1 + 1e-9) ? 'on' : 'short';
+  return r.u < s.open * (1 - 1e-9) ? 'on' : 'off';
+}
+
 /** U/min → rad/s */
 export const RPM = Math.PI / 30;
 

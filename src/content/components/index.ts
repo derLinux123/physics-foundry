@@ -152,6 +152,53 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     description: 'Bezugspunkt 0 V. Alle Massepunkte sind miteinander verbunden. Verbindet sich mit Leitern auf allen vier Seiten.',
   },
   {
+    key: 'solar',
+    name: 'Solarzelle',
+    model: 'solar',
+    category: 'electric',
+    length: 3,
+    params: [
+      { key: 'area', label: 'Fläche', unit: 'm²', min: 0.001, max: 100, default: 0.1 },
+      { key: 'efficiency', label: 'Wirkungsgrad', unit: '', min: 0.01, max: 0.4, default: 0.2 },
+      { key: 'ratedVoltage', label: 'Nennspannung', unit: 'V', min: 0.1, max: 1000, default: 14 },
+    ],
+    color: [40, 70, 140],
+    symbol: 'S',
+    maxTemperatureK: 420,
+    description: 'Macht aus Sonnenlicht Strom. Das Licht kommt senkrecht von oben; alles Undurchsichtige darüber wirft Schatten, Glas nicht. Am meisten liefert sie bei Nennspannung. Rückstrom aus einer Batterie sperrt sie selbst. Die Sonne stellst du im Weltmenü ein. Pluspol rechts.',
+  },
+  {
+    key: 'diode',
+    name: 'Diode',
+    model: 'diode',
+    category: 'electric',
+    length: 3,
+    params: [
+      { key: 'forwardVoltage', label: 'Flussspannung', unit: 'V', min: 0.01, max: 10, default: 0.7 },
+      { key: 'resistance', label: 'Durchlasswiderstand', unit: 'Ω', min: 0.001, max: 1000, default: 0.02 },
+    ],
+    color: [110, 90, 70],
+    symbol: 'D',
+    maxTemperatureK: 450,
+    description: 'Lässt Strom nur in Pfeilrichtung (links nach rechts) durch und braucht dafür die Flussspannung. Verhindert zum Beispiel, dass eine Batterie den Generator antreibt.',
+  },
+  {
+    key: 'led',
+    name: 'Leuchtdiode',
+    model: 'diode',
+    category: 'electric',
+    length: 3,
+    params: [
+      { key: 'forwardVoltage', label: 'Flussspannung', unit: 'V', min: 0.01, max: 10, default: 2 },
+      { key: 'resistance', label: 'Durchlasswiderstand', unit: 'Ω', min: 0.001, max: 1000, default: 5 },
+      { key: 'ratedCurrent', label: 'Strom bei voller Helligkeit', unit: 'A', min: 0.0001, max: 10, default: 0.01 },
+    ],
+    color: [130, 60, 80],
+    symbol: 'L',
+    maxTemperatureK: 400,
+    description: 'Leuchtet schon mit wenigen Milliwatt, aber nur in Pfeilrichtung (links nach rechts). An 12 V braucht sie einen Widerstand von etwa 1000 Ω in Reihe: Über dem 20-Fachen ihres Stroms brennt sie durch.',
+  },
+  {
     key: 'motor',
     name: 'Motor',
     model: 'machine',
@@ -174,6 +221,18 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     symbol: 'G',
     maxTemperatureK: 430,
     description: 'Gleichstrommaschine, für niedrigere Drehzahl ausgelegt. Leerlaufspannung proportional zur Drehzahl; der abgegebene Strom bremst die Welle. Pluspol rechts bei Drehung im Uhrzeigersinn. Gleiches Modell wie der Motor.',
+  },
+  {
+    key: 'dynamo',
+    name: 'Kleingenerator',
+    model: 'machine',
+    category: 'mechanic',
+    length: 3,
+    params: machineParams(8, 150, 50, 0.0001, 0.0002),
+    color: [60, 120, 110],
+    symbol: 'G',
+    maxTemperatureK: 430,
+    description: 'Leichtgängiger Generator für langsame, schwache Antriebe wie das Wasserrad. Reicht für Leuchtdioden. Gleiches Modell wie Motor und Generator.',
   },
   {
     key: 'drive',
@@ -272,6 +331,38 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     symbol: 'P',
     maxTemperatureK: 700,
     description: 'Arbeitsmaschine (z. B. Rührwerk): Drehmoment proportional zur Drehzahl. Die aufgenommene Leistung wird im Gehäuse zu Wärme.',
+  },
+  {
+    key: 'windrotor',
+    name: 'Windrad',
+    model: 'windrotor',
+    category: 'mechanic',
+    length: 3,
+    params: [
+      { key: 'area', label: 'Rotorfläche', unit: 'm²', min: 0.01, max: 100, default: 0.3 },
+      { key: 'runawayRpm', label: 'Leerlaufdrehzahl bei 10 m/s', unit: 'U/min', min: 10, max: 10000, default: 4000 },
+      { key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: 0.005 },
+    ],
+    color: [90, 130, 160],
+    symbol: 'W',
+    maxTemperatureK: 500,
+    description: 'Treibt die Welle mit Windkraft an, immer im Uhrzeigersinn. Doppelter Wind bringt achtfache Leistung. Hindernisse bis 20 Zellen davor nehmen ihm den Wind. Am meisten leistet es bei halber Leerlaufdrehzahl. Den Wind stellst du im Weltmenü ein.',
+  },
+  {
+    key: 'waterwheel',
+    name: 'Wasserrad',
+    model: 'waterwheel',
+    category: 'mechanic',
+    length: 3,
+    params: [
+      { key: 'efficiency', label: 'Wirkungsgrad', unit: '', min: 0.1, max: 0.9, default: 0.7 },
+      { key: 'runawayRpm', label: 'Leerlaufdrehzahl', unit: 'U/min', min: 10, max: 1000, default: 150 },
+      { key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: 0.0003 },
+    ],
+    color: [120, 95, 60],
+    symbol: 'R',
+    maxTemperatureK: 500,
+    description: 'Wird vom Gewicht des Wassers gedreht, das neben der Achse durch das Rad fällt (5 × 5 Zellen): rechts im Uhrzeigersinn, links dagegen. Fällt es auf beiden Seiten gleich, steht das Rad. Die Welt ist nur 1 cm tief, deshalb reicht es für Leuchtdioden, nicht für Lampen.',
   },
   {
     key: 'pump',
@@ -395,6 +486,34 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     symbol: 'K',
     maxTemperatureK: 900,
     description: 'Kühlt den Rohrinhalt mit Umgebungsluft von 20 °C. Der Lüfter braucht Strom an den beiden runden Anschlüssen; ohne Strom kühlt das Bauteil nur schwach. Je heißer der Inhalt, desto mehr Wärme geht ab. Kälter als 20 °C wird nichts.',
+  },
+  {
+    key: 'compressor',
+    name: 'Verdichter',
+    model: 'pump',
+    category: 'fluid',
+    length: 3,
+    params: [
+      { key: 'displacement', label: 'Fördervolumen', unit: 'cm³/U', min: 0.01, max: 20, default: 0.4 },
+      { key: 'maxPressure', label: 'Max. Druck bei 1500 U/min', unit: 'kPa', min: 1, max: 1000, default: 1000 },
+      { key: 'inertia', label: 'Trägheitsmoment', unit: 'kg·m²', min: 0.0001, max: 100, default: 0.001 },
+    ],
+    color: [60, 100, 170],
+    symbol: 'V',
+    maxTemperatureK: 420,
+    description: 'Pumpe für Gas und Dampf: fördert wenig, aber gegen hohen Druck. Saugt im Kühlkreis den kalten Dampf ab und drückt ihn in den Kühler, wo er wieder flüssig wird. Wird über die Welle angetrieben, im Uhrzeigersinn von links nach rechts.',
+  },
+  {
+    key: 'expansion',
+    name: 'Expansionsventil',
+    model: 'relief',
+    category: 'fluid',
+    length: 3,
+    params: [{ key: 'setPressure', label: 'Öffnungsdruck', unit: 'kPa', min: 0.1, max: 1000, default: 600 }],
+    color: [90, 130, 170],
+    symbol: 'E',
+    maxTemperatureK: 700,
+    description: 'Hält im Kühlkreis den Druck hinter dem Verdichter hoch und lässt das flüssige Kältemittel in Pfeilrichtung zurück in die kalte Kammer. Gleiches Modell wie das Überdruckventil.',
   },
   {
     key: 'tempsensor',
@@ -543,6 +662,8 @@ export const SWITCH_RESISTANCE = 1e-3;
 export const FUSE_RESISTANCE = 1e-2;
 /** Innenwiderstand des Amperemeters (Ω). */
 export const AMMETER_RESISTANCE = 1e-3;
+/** Vielfaches des Nennstroms, bei dem eine Leuchtdiode durchbrennt. */
+export const LED_BURNOUT = 20;
 /** Ticks über Nennstrom bis zur Auslösung. */
 export const FUSE_TRIP_TICKS = 3;
 /** Drehzahl, auf die sich der Höchstdruck einer Pumpe bezieht (U/min). */
@@ -551,3 +672,7 @@ export const PUMP_RATED_RPM = 1500;
 export const PUMP_FRICTION = 0.002;
 /** Lagerreibung einer Turbine (N·m). */
 export const TURBINE_FRICTION = 0.0001;
+/** Lagerreibung von Windrad und Wasserrad (N·m). */
+export const ROTOR_FRICTION = 0.0001;
+/** Restleitwert einer gesperrten Diode oder dunklen Solarzelle (S); der Sperrstrom wird Wärme. */
+export const BLOCKING_CONDUCTANCE = 1e-9;

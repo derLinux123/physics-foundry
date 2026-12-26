@@ -80,6 +80,8 @@ export class MaterialRegistry {
   readonly gasVolume: Float64Array;
   /** Zähigkeit relativ zu Wasser, für das Fluidnetz auf 0,1…100 begrenzt. */
   readonly relViscosity: Float64Array;
+  /** Lichtdurchlässigkeit einer Zelle (0 … 1). */
+  readonly light: Float64Array;
   readonly ignitionT: Float64Array;
   readonly flameT: Float64Array;
   /** 1 = Flamme oder Glut gibt überschüssige Wärme an die Nachbarn ab. */
@@ -125,6 +127,7 @@ export class MaterialRegistry {
     this.gasConstant = new Float64Array(n);
     this.gasVolume = new Float64Array(n);
     this.relViscosity = new Float64Array(n);
+    this.light = new Float64Array(n);
     this.ignitionT = new Float64Array(n).fill(Infinity);
     this.flameT = new Float64Array(n);
     this.heatsNeighbors = new Uint8Array(n);
@@ -132,6 +135,7 @@ export class MaterialRegistry {
     for (const m of this.materials) {
       this.phase[m.id] = PHASE_CODE[m.phase];
       this.density[m.id] = m.density;
+      this.light[m.id] = m.light ?? (m.phase === 'gas' ? 1 : m.phase === 'liquid' ? 0.95 : 0);
       this.mobility[m.id] = m.motion?.mobility ?? 0;
       this.slide[m.id] = m.motion?.slide ?? 0;
       this.dispersion[m.id] = m.motion?.dispersion ?? 0;

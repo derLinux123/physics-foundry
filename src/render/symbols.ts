@@ -42,6 +42,20 @@ export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolL
         { d: 'M17 1V9', w: 0.9, role: 'accent' },
         { d: 'M21.5 1.2V4.2M20 2.7H23', w: 0.8, role: 'accent' },
       ];
+    case 'solar':
+      return [
+        { d: 'M0 5H8M22 5H30', w: 1 },
+        { d: 'M8 2.4H22V8.4H8ZM12.7 2.4V8.4M17.3 2.4V8.4M8 5.4H22', w: 0.7 },
+        { d: 'M11 -0.4L12 1.2M15 -0.6V1.2M19 -0.4L18 1.2', w: 0.8, role: 'accent' },
+        { d: 'M26 0.8V3.8M24.5 2.3H27.5', w: 0.8, role: 'accent' },
+      ];
+    case 'diode':
+      return [
+        { d: 'M0 5H11.5M18.5 5H30', w: 1 },
+        { d: 'M11.5 1.6L18.5 5L11.5 8.4Z', w: 0, fill: true, role: 'accent' },
+        { d: 'M18.5 1.4V8.6', w: 1.2 },
+        ...(s.letter === 'L' ? [{ d: 'M20.5 3L23 0.6M22.8 4L25.3 1.6', w: 0.8, role: 'accent' as const }] : []),
+      ];
     case 'resistor':
       return [
         { d: LEADS, w: 1 },
@@ -132,6 +146,16 @@ export function symbolLayers(model: ElectricModel, s: SymbolState = {}): SymbolL
         { d: SHAFT_ENDS, w: 2.2 },
         { d: CIRCLE, w: 1 },
         { d: 'M12 3.3L18 6.7M12 6.7L18 3.3M15 1.8V8.2', w: 0.8, role: 'accent' },
+      ];
+    case 'windrotor':
+      return [
+        { d: 'M0 5H30', w: 2.2 },
+        { d: 'M13 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0', w: 0, fill: true, role: 'accent' },
+      ];
+    case 'waterwheel':
+      return [
+        { d: 'M0 5H30', w: 2.2 },
+        { d: 'M12.5 5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0', w: 1, role: 'accent' },
       ];
     case 'pump':
       return [

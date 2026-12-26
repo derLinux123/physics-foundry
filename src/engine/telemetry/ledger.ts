@@ -11,7 +11,7 @@ import type { WorldGrid } from '../grid/world';
  *   M = M₀ + M_extern + M_Umgebungsluft
  *
  * Energie in J (Enthalpie des Rasters + Batterieladung + Rotationsenergie + Druckbehälter), bis auf Rundung:
- *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Oberfläche + E_Netzteil + E_Antrieb + E_Umgebungsluft + E_Höhe
+ *   E = E₀ + E_extern + E_Verbrennung + E_Rand + E_Oberfläche + E_Netzteil + E_Antrieb + E_Sonne/Wind + E_Umgebungsluft + E_Höhe
  * E_Höhe: Das Raster führt keine Lageenergie. Was Schwerkraft und Wasserstand im Fluidnetz
  * leisten (positiv) oder was eine Pumpe beim Heben aufwendet (negativ), steht deshalb hier.
  * E_Verbrennung ist der in den Zellen verbliebene Teil der freigesetzten chemischen
@@ -36,9 +36,11 @@ export class MaterialLedger {
   energySupply = 0;
   /** Von externen Antrieben an Wellen geleistete Arbeit (J). */
   energyDrive = 0;
+  /** Von Sonne und Wind an Bauteile geliefert (J). */
+  energyNature = 0;
   /** Enthalpie der an Rohröffnungen ausgetauschten Umgebungsluft (J). */
   energyAmbientAir = 0;
-  /** Arbeit von Schwerkraft und Wasserstand am Fluidnetz (J). */
+  /** Arbeit der Schwerkraft am Fluidnetz und an Wasserrädern (J). */
   energyHead = 0;
   /** In Druckbehältern gespeichert (J, Teil von energyNow). */
   energyPressure = 0;
@@ -97,6 +99,7 @@ export class MaterialLedger {
     this.energySurface = 0;
     this.energySupply = 0;
     this.energyDrive = 0;
+    this.energyNature = 0;
     this.frictionHeat = 0;
     this.electricHeat = 0;
     this.chemicalReleased = 0;
@@ -118,12 +121,12 @@ export class MaterialLedger {
 
   /** Energieabweichung in J (Rundungsfehler; sollte nahe 0 sein). */
   energyResidual(): number {
-    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySurface + this.energySupply + this.energyDrive + this.energyAmbientAir + this.energyHead);
+    return this.energyNow - (this.energyInitial + this.energyExternal + this.energyCombustion + this.energyBoundary + this.energySurface + this.energySupply + this.energyDrive + this.energyNature + this.energyAmbientAir + this.energyHead);
   }
 
   /** Relative Energieabweichung bezogen auf den größten Bilanzterm. */
   energyResidualRelative(): number {
-    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySurface), Math.abs(this.energySupply), Math.abs(this.energyDrive), Math.abs(this.energyHead));
+    const scale = Math.max(1e-9, Math.abs(this.energyNow), Math.abs(this.energyInitial), Math.abs(this.energyExternal), Math.abs(this.energyCombustion), Math.abs(this.energyBoundary), Math.abs(this.energySurface), Math.abs(this.energySupply), Math.abs(this.energyDrive), Math.abs(this.energyNature), Math.abs(this.energyHead));
     return Math.abs(this.energyResidual()) / scale;
   }
 
