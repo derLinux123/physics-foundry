@@ -165,3 +165,34 @@ export function coolingLoop(sim = makeSim(80, 60)): { sim: Simulation; drive: nu
   line(sim, 'shaft', [30, 9], [30, 6]);
   return { sim, drive };
 }
+
+/** Beheizte Dampfkammer (3 kW), darüber eine Kältekammer nach der Anleitung „Dampf wieder zu Wasser machen“. */
+export function roofCondenser(cooled: boolean, sim = makeSim(110, 72)): Simulation {
+  sim.settings.surfaceCooling = true;
+  box(sim, 'metal', 22, 14, 46, 47);
+  box(sim, 'air', 23, 15, 45, 29);
+  box(sim, 'air', 23, 31, 45, 39);
+  box(sim, 'water', 23, 40, 45, 46);
+  place(sim, 'heater', 34, 45, 0, { ratedVoltage: 100, ratedPower: 3000 });
+  place(sim, 'supply', 34, 60, 0, { voltage: 100, currentLimit: 200 });
+  wire(sim, [32, 45], [32, 52], [28, 52], [28, 60], [32, 60]);
+  wire(sim, [36, 45], [36, 52], [40, 52], [40, 60], [36, 60]);
+  if (!cooled) return sim;
+  box(sim, 'refrigerant', 23, 19, 45, 29);
+  line(sim, 'pipe', [25, 16], [25, 9], [48, 9]);
+  place(sim, 'compressor', 50, 9, 0, { displacement: 2 });
+  const drive = place(sim, 'drive', 50, 3, 1, { maxTorque: 20 });
+  line(sim, 'shaft', [50, 8], [50, 5]);
+  sim.enqueue({ kind: 'component-toggle', id: drive });
+  for (const x of [58, 66, 74]) {
+    line(sim, 'pipe', [x - 6, 9], [x - 2, 9]);
+    place(sim, 'cooler', x, 9);
+    place(sim, 'supply', x, 2);
+    wire(sim, [x + 2, 2], [x + 2, 6], [x, 6], [x, 8]);
+    wire(sim, [x - 2, 2], [x - 2, 12], [x, 12], [x, 10]);
+  }
+  line(sim, 'pipe', [76, 9], [90, 9], [90, 27], [62, 27]);
+  place(sim, 'expansion', 60, 27, 2);
+  line(sim, 'pipe', [58, 27], [43, 27]);
+  return sim;
+}

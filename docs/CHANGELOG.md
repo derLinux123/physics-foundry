@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.9.1] – 2026-12-26
+
+### Hinzugefügt
+- Anleitung „Dampf wieder zu Wasser machen“ mit Schaltbild: Kältekammer auf der Dampfkammer, mit gemessenen Einstellungen.
+
 ## [0.9.0] – 2026-12-26 – M8 Teil 2: Sonne, Wind, Wasser (zur Abnahme)
 
 ### Hinzugefügt

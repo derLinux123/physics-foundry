@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Simulation } from '../../src/engine/core/simulation';
 import { deserializeWorld, serializeWorld } from '../../src/engine/serialization/save';
 import { boilingPoint } from '../../src/engine/thermal/energy';
-import { fridge, coolingLoop } from '../fixtures/plant';
+import { fridge, coolingLoop, roofCondenser } from '../fixtures/plant';
 import { box, celsius, count, expectBooked, line, makeSim, place, tank } from '../fixtures/scenes';
 
 function heat(sim: Simulation, x: number, y: number, deltaK: number, diameter = 6): void {
@@ -191,6 +191,22 @@ describe('M8 – Stoffe', () => {
     expect(celsius(sim, 15, 32)).toBeLessThan(-5);
     expect(count(sim, 'refrigerant')).toBeGreaterThan(80);
     expectBooked(sim);
+  });
+
+  it('Kältekammer auf der Dampfkammer verflüssigt den Dampf (Anleitung)', () => {
+    const p: number[] = [];
+    for (const cooled of [false, true]) {
+      const sim = roofCondenser(cooled);
+      sim.run(2400);
+      p.push(sim.rooms.at(sim.grid.index(24, 37))!.p);
+      if (cooled) {
+        // Kältekreis bleibt kalt genug, drucklos genug und hat Reserve
+        expect(sim.rooms.at(sim.grid.index(27, 16))!.p).toBeLessThan(3e5);
+        expect(count(sim, 'refrigerant')).toBeGreaterThan(80);
+      }
+      expectBooked(sim);
+    }
+    expect(p[1]!).toBeLessThan(0.55 * p[0]!);
   });
 
   it('Spielstand v7 wird gelesen; der Abgasabzug bleibt darin aus', () => {
