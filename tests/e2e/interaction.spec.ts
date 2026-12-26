@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dragCells, flushFrames, hook, openFresh, pause, tapCell } from './helpers';
+import { dragCells, flushFrames, hook, openFresh, pause, tapCell, select } from './helpers';
 
 test.describe('M0/M1 – Zeichnen, Radieren, Material, Pause, Einzelschritt', () => {
   test('Malen und Radieren verändern die Welt; Pause und Einzelschritt arbeiten exakt', async ({ page }, info) => {
@@ -10,8 +10,7 @@ test.describe('M0/M1 – Zeichnen, Radieren, Material, Pause, Einzelschritt', ()
     const tick0 = await hook<number>(page, 'tick');
 
     // Stein zeichnen (bewegt sich nicht)
-    await page.locator('.swatch[data-material="stone"]').scrollIntoViewIfNeeded();
-    await page.locator('.swatch[data-material="stone"]').click();
+    await select(page, '.swatch[data-material="stone"]');
     await dragCells(page, [40, 60], [120, 60], touch);
     await flushFrames(page);
     const stone = await hook<number>(page, 'count', 'stone');
@@ -37,8 +36,7 @@ test.describe('M0/M1 – Zeichnen, Radieren, Material, Pause, Einzelschritt', ()
     expect(await hook<number>(page, 'count', 'stone')).toBe(stone);
 
     // Materialwechsel: Wasser tippen
-    await page.locator('.swatch[data-material="water"]').scrollIntoViewIfNeeded();
-    await page.locator('.swatch[data-material="water"]').click();
+    await select(page, '.swatch[data-material="water"]');
     await expect(page.locator('.tool[data-tool="brush"]')).toHaveClass(/active/);
     await tapCell(page, 100, 20, touch);
     await flushFrames(page);
@@ -56,8 +54,7 @@ test.describe('M0/M1 – Zeichnen, Radieren, Material, Pause, Einzelschritt', ()
     const touch = info.project.use.hasTouch === true;
     await openFresh(page);
     await pause(page);
-    await page.locator('.swatch[data-material="metal"]').scrollIntoViewIfNeeded();
-    await page.locator('.swatch[data-material="metal"]').click();
+    await select(page, '.swatch[data-material="metal"]');
     await dragCells(page, [30, 30], [90, 30], touch);
     await flushFrames(page);
     const metal = await hook<number>(page, 'count', 'metal');

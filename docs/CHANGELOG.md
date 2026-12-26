@@ -1,6 +1,22 @@
 # Changelog
 
-## [0.7.0] – 2026-12-24 – M7 Automation (zur Abnahme)
+## [0.8.0] – 2026-12-26 – M8 Teil 1: Stoffe (zur Abnahme)
+
+### Hinzugefügt
+- Neue Stoffe: Kohle, Brenngas, Wasserstoff, Sauerstoff, Alkohol, Kältemittel, Eisen, Aluminium und Blei; dazu ihre Dämpfe, Schmelzen und Abgas, die durch Erwärmen oder Verbrennen entstehen.
+- Jeder siedende Stoff hat eine eigene Siedekurve. Mit Pumpe, Kühler und Überdruckventil lässt sich ein Kühlkreis bauen.
+- Sauerstoff lässt Feuer dreimal so schnell und rund 30 % heißer brennen.
+- Kohleglut und Gasflammen heizen ihre direkten Nachbarn.
+- Weltmenü: Rauch und Abgas ziehen am oberen Rand ab (in neuen Welten an).
+- Reiter „Fest“ für Baustoffe; der bisherige Reiter „Material“ heißt „Stoffe“.
+- Speicherformat v8 (v1–v7 werden weiter gelesen).
+
+### Geändert
+- Pumpen brauchen zum Verdichten von Gas und Dampf jetzt die passende Arbeit; das Gas wird dabei warm. Vorher ging das fast umsonst.
+- „Metall“ heißt „Stahl“. Eigenschaften unverändert.
+- Der Inspektor nennt im geschlossenen Raum den Siedepunkt jedes enthaltenen Stoffs.
+
+## [0.7.0] – 2026-12-24 – M7 Automation (abgenommen)
 
 ### Hinzugefügt
 - Reiter „Steuerung“ mit Temperaturfühler, Drucksensor, Füllstandssensor, Schwellwertschalter, Regler (PI), Verknüpfung, Speicher, Zeitglied, Zähler und Handsignal.

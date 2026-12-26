@@ -6,7 +6,7 @@ test.describe('Bedienung – Palette ohne Scrollen, Hand öffnet Technik', () =>
     await openFresh(page);
     const vp = page.viewportSize()!;
     const world = await page.locator('#world').boundingBox();
-    for (const tab of ['material', 'electric', 'mechanic', 'fluid', 'signal']) {
+    for (const tab of ['material', 'solid', 'electric', 'mechanic', 'fluid', 'signal']) {
       if (!((await page.locator(`[data-tab="${tab}"]`).getAttribute('aria-pressed')) === 'true')) await page.locator(`[data-tab="${tab}"]`).click();
       const bad = await page.evaluate(
         ([t, w, h]) =>

@@ -5,7 +5,8 @@ import { orthoRoute } from '../engine/grid/shapes';
 import { symbolSvg } from '../render/symbols';
 import { MODEL, kelvinToCelsius } from '../engine/core/units';
 import { getDefaultCatalog } from '../engine/electric/catalog';
-import { ROOM_WARN_PA } from '../engine/grid/rooms';
+import { ROOM_WARN_PA, type Room } from '../engine/grid/rooms';
+import { BOIL_GAS } from '../engine/materials/registry';
 import { FLAG_BURNING, type WorldGrid } from '../engine/grid/world';
 import type { LayerId } from '../engine/core/commands';
 import { tankEnergy } from '../engine/fluid/network';
@@ -50,11 +51,12 @@ interface Snap {
   kind: PortKind | null;
 }
 
-type PaletteTab = 'material' | 'electric' | 'mechanic' | 'fluid' | 'signal';
+type PaletteTab = 'material' | 'solid' | 'electric' | 'mechanic' | 'fluid' | 'signal';
 
 /** Reiter der Palette mit den Kategorien, die sie zeigen. */
 const PALETTE_TABS: readonly { id: PaletteTab; label: string; categories: readonly string[] }[] = [
-  { id: 'material', label: 'Material', categories: ['granular', 'liquid', 'gas', 'solid'] },
+  { id: 'material', label: 'Stoffe', categories: ['granular', 'liquid', 'gas'] },
+  { id: 'solid', label: 'Fest', categories: ['solid'] },
   { id: 'electric', label: 'Elektrik', categories: ['electric'] },
   { id: 'mechanic', label: 'Mechanik', categories: ['mechanic'] },
   { id: 'fluid', label: 'Rohre', categories: ['fluid'] },
@@ -120,9 +122,10 @@ interface Settings {
   eraseTech: boolean;
   /** Voreinstellung für neue Welten: Oberflächen geben Wärme an die Umgebung ab. */
   surfaceCooling: boolean;
+  ventExhaust: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, paletteTab: 'material', viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, wireSignal: false, eraseTech: false, surfaceCooling: true };
+const DEFAULT_SETTINGS: Settings = { tool: 'brush', material: 'sand', size: 4, filled: false, speedIndex: 2, paletteOpen: true, paletteTab: 'material', viewMode: 'material', component: 'supply', rot: 0, ambientExchange: false, wireErase: false, wireSignal: false, eraseTech: false, surfaceCooling: true, ventExhaust: true };
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => {
   const el = root.querySelector<T>(sel);
@@ -178,7 +181,7 @@ export class App {
     root.innerHTML = layoutHtml();
     this.canvas = $(root, '#world');
     this.stage = $(root, '.stage');
-    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling } });
+    this.sim = new Simulation({ width: 192, height: 128, seed: randomSeed(), settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling, ventExhaust: this.settings.ventExhaust } });
     this.renderer = new Renderer(this.canvas, this.registry, this.sim.grid.width, this.sim.grid.height);
     this.camera.setWorld(this.sim.grid.width, this.sim.grid.height);
     this.loop = new FixedStepLoop({
@@ -1031,6 +1034,13 @@ export class App {
       file.value = '';
       if (f) void this.importFile(f);
     });
+    $<HTMLInputElement>(this.root, '#vent').addEventListener('change', (e) => {
+      const on = (e.target as HTMLInputElement).checked;
+      this.settings.ventExhaust = on;
+      this.sim.enqueue({ kind: 'settings', ventExhaust: on });
+      this.applySettingsToUi();
+      this.toast(on ? 'Rauch und Abgas ziehen oben ab' : 'Rauch und Abgas bleiben in der Welt');
+    });
     $<HTMLInputElement>(this.root, '#surface').addEventListener('change', (e) => {
       const on = (e.target as HTMLInputElement).checked;
       this.settings.surfaceCooling = on;
@@ -1172,6 +1182,7 @@ export class App {
     this.toggleSheet('#sheet-menu');
     $<HTMLInputElement>(this.root, '#ambient').checked = this.sim.settings.ambientExchange;
     $<HTMLInputElement>(this.root, '#surface').checked = this.sim.settings.surfaceCooling;
+    $<HTMLInputElement>(this.root, '#vent').checked = this.sim.settings.ventExhaust;
     const name = $<HTMLInputElement>(this.root, '#save-name');
     if (!name.value) name.value = `Welt ${new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`;
     $<HTMLInputElement>(this.root, '#new-seed').placeholder = 'zufällig';
@@ -1203,7 +1214,7 @@ export class App {
           const preset = WORLD_PRESETS[Number($<HTMLSelectElement>(this.root, '#new-size').value)] ?? WORLD_PRESETS[1];
           const seedText = $<HTMLInputElement>(this.root, '#new-seed').value.trim();
           const seed = seedText === '' ? randomSeed() : Number.parseInt(seedText, 10) >>> 0;
-          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling } }));
+          this.replaceSimulation(new Simulation({ width: preset.width, height: preset.height, seed, registry: this.registry, settings: { ambientExchange: this.settings.ambientExchange, surfaceCooling: this.settings.surfaceCooling, ventExhaust: this.settings.ventExhaust } }));
           this.toast(`Leere Welt ${preset.width} × ${preset.height}, Seed ${seed}`);
           this.closeSheets();
           return;
@@ -1481,7 +1492,20 @@ export class App {
     if (!r) return '';
     return `<dt>Raumdruck</dt><dd class="${r.p >= ROOM_WARN_PA ? 'warn' : ''}"><strong>${formatPressure(r.p)}</strong> Überdruck${r.p >= ROOM_WARN_PA ? ' · zu hoch' : ''}</dd>
         <dt>Raum</dt><dd>geschlossen, ${r.gas} von ${r.cells.length} Zellen Gas</dd>
-        <dt>Siedepunkt</dt><dd>${formatNumber(round1(kelvinToCelsius(r.boilK)))} °C bei diesem Druck</dd>`;
+        ${this.boilRows(r)}`;
+  }
+
+  /** Siedepunkte der Stoffe, die in einem Raum vorkommen. */
+  private boilRows(r: Room): string {
+    const { grid } = this.sim;
+    const reg = this.registry;
+    const liquids = new Set<number>();
+    for (const i of r.cells) {
+      const m = grid.material[i]!;
+      if (reg.boil[m] !== 0) liquids.add(reg.boil[m] === BOIL_GAS ? reg.loTo[m]! : m);
+    }
+    if (liquids.size === 0) liquids.add(reg.id('water'));
+    return [...liquids].map((m) => `<dt>Siedepunkt</dt><dd>${esc(reg.get(m).name)}: ${formatNumber(round1(kelvinToCelsius(r.boil[m]!)))} °C bei diesem Druck</dd>`).join('');
   }
 
   /** Technik hinter einer Zelle: Leitung, Welle oder Rohr mit Messwerten. */
@@ -1925,7 +1949,7 @@ export class App {
       energyExternal: () => this.sim.ledger.energyExternal,
       surfaceCooling: () => this.sim.settings.surfaceCooling,
       viewMode: () => this.renderer.viewMode,
-      rooms: () => this.sim.rooms.list.map((r) => ({ cells: r.cells.length, gas: r.gas, p: r.p, boilK: r.boilK })),
+      rooms: () => this.sim.rooms.list.map((r) => ({ cells: r.cells.length, gas: r.gas, p: r.p, boilK: r.boil[this.registry.id('water')] })),
       view: (x: number, y: number, zoom: number) => this.camera.centerOn(x + 0.5, y + 0.5, zoom),
       wireFlow: (x: number, y: number) => {
         const f = this.renderer.wireFlows(this.sim);
@@ -2031,6 +2055,7 @@ function loadSettings(): Settings {
       wireSignal: p.wireSignal === true,
       eraseTech: p.eraseTech === true,
       surfaceCooling: p.surfaceCooling !== false,
+      ventExhaust: p.ventExhaust !== false,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -2124,12 +2149,14 @@ function layoutHtml(): string {
       <input id="import-file" type="file" accept=".json,application/json" hidden>
       <p class="meta">Lokale Daten können vom Browser (insbesondere iOS) entfernt werden. Exportieren dient als Backup.</p>
       <h4>Thermik</h4>
+      <label class="check"><input id="vent" type="checkbox"> Rauch und Abgas ziehen am oberen Rand ab</label>
       <label class="check"><input id="surface" type="checkbox"> Oberflächen geben Wärme an 20 °C Umgebung ab</label>
       <p class="meta">Vereinfachte Luftkühlung und Abstrahlung über Vorder- und Rückseite der Welt (Modellwert ${MODEL.surfaceHeatTransfer} W/(m²·K)). Warme Bauteile pendeln sich so bei einer festen Temperatur ein, statt immer heißer zu werden. Gase geben keine Oberflächenwärme ab. Bilanz: „Oberflächen“.</p>
       <label class="check"><input id="ambient" type="checkbox"> Weltgrenzen tauschen Wärme mit 20 °C Umgebung</label>
       <p class="meta">Aus: wärmedicht (adiabat). Der Austausch wird in der Bilanz als „Weltgrenzen“ gebucht. Beide Optionen gelten für diese Welt und als Voreinstellung für neue Welten.</p>
       <h4>Modellstand</h4>
-      <p class="meta">M7 Automation: Sensoren, Schwellwertschalter, Regler, Logik, Zeitglied, Zähler, Signalleitungen auf Schalter, Ventil, Antrieb, Kupplung, Bremse und Netzteil; Diagramm; Kühler mit Lüfter. Messwerte sind mit ${String(SIGNAL_SMOOTHING).replace('.', ',')} s geglättet. M6 Integrierte Anlagen: Druck in geschlossenen Räumen, druckabhängiger Siedepunkt, Turbine für Dampf, Wasser und Luft, Wärmetauscher. M5 Rohre und Ebenen: Leitungen, Wellen, Rohre und Bauteile liegen hinter dem Material; Fluidnetz mit Druck, Durchfluss, Pumpe, Ventilen und Druckbehälter. M4 Mechanik: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; gekoppelt mit der Elektrik gelöst. M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Metall, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: frei bewegliche Körper, platzende Kessel und Rohre, Konvektion als Luftströmung, Wechselstrom.</p>
+      <p class="meta">M8 Stoffe: Kohle, Brenngas, Wasserstoff, Sauerstoff, Alkohol, Kältemittel, Eisen, Aluminium, Blei. Gaszellen enthalten verdichtetes Gas (20 Zellvolumen); Sauerstoff wird nicht verbraucht.</p>
+      <p class="meta">M7 Automation: Sensoren, Schwellwertschalter, Regler, Logik, Zeitglied, Zähler, Signalleitungen auf Schalter, Ventil, Antrieb, Kupplung, Bremse und Netzteil; Diagramm; Kühler mit Lüfter. Messwerte sind mit ${String(SIGNAL_SMOOTHING).replace('.', ',')} s geglättet. M6 Integrierte Anlagen: Druck in geschlossenen Räumen, druckabhängiger Siedepunkt, Turbine für Dampf, Wasser und Luft, Wärmetauscher. M5 Rohre und Ebenen: Leitungen, Wellen, Rohre und Bauteile liegen hinter dem Material; Fluidnetz mit Druck, Durchfluss, Pumpe, Ventilen und Druckbehälter. M4 Mechanik: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Arbeitslast; gekoppelt mit der Elektrik gelöst. M3 Elektrik (Gleichstrom): Leitungen aus Kabel, Kupfer oder Stahl, Netzteil, Batterie, Widerstand, Lampe, Heizelement, Schalter, Sicherung, Volt-/Amperemeter, Masse; Knotenanalyse, Verlustwärme ins Wärmefeld. M2 Thermodynamik: Wärmeleitung, Phasenwechsel, Verbrennung, Oberflächenkühlung. Noch nicht simuliert: frei bewegliche Körper, platzende Kessel und Rohre, Konvektion als Luftströmung, Wechselstrom.</p>
     </div>
   </section>
 

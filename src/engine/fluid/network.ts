@@ -164,7 +164,8 @@ export class FluidNetwork {
   private gTank = new Float64Array(0);
   private pTank = new Float64Array(0);
   private p0: Float64Array = new Float64Array(0);
-  private pumps: { edge: number; comp: ComponentInstance; D: number; p: Float64Array }[] = [];
+  /** gas/C: Gaszelle am Saugende und Moment je Drehzahl (N·m·s) für die Verdichtung; W: Verdichtungsleistung. */
+  private pumps: { edge: number; comp: ComponentInstance; D: number; p: Float64Array; gas: number; C: number; W: number }[] = [];
   /** T0: Moment im Stillstand (N·m), w0: Leerlaufdrehzahl (rad/s), gas: Zelle, deren Inhalt die Arbeit leistet (−1 = Flüssigkeit). */
   private turbines: { edge: number; comp: ComponentInstance; T0: number; w0: number; gas: number; W: number }[] = [];
   /** Raum vor jeder Öffnung (null = Umgebung) und dessen Überdruck. */
@@ -569,11 +570,26 @@ export class FluidNetwork {
       const b = new Float64Array(n);
       b[e.a]! -= D[k]!;
       b[e.b]! += D[k]!;
-      this.pumps.push({ edge: k, comp: e.comp!, D: D[k]!, p: this.solver.solve(b) });
+      this.pumps.push({ edge: k, comp: e.comp!, D: D[k]!, p: this.solver.solve(b), gas: -1, C: 0, W: 0 });
     }
     this.limitSuction(omega);
     p = this.p0.slice();
     for (const u of this.pumps) for (let k = 0; k < n; k++) p[k]! += omega[u.edge]! * u.p[k]!;
+    // Pumpen verdichten Gas: Die Arbeit je Umdrehung kommt als bremsendes Moment dazu
+    for (const u of this.pumps) {
+      const e = this.edges[u.edge]!;
+      const w = omega[u.edge]!;
+      const [from, to] = w >= 0 ? [e.a, e.b] : [e.b, e.a];
+      const i = cellAt[from]!;
+      if (w === 0 || i < 0 || (reg.phase[content.material[i]!] !== PHASE_GAS && vaporFraction(content, reg, i) === 0)) continue;
+      // Nur was wirklich gefördert wird, zählt; intern zurückströmendes Gas ist kein Durchsatz
+      const pushed = u.D * w;
+      if (pushed === 0) continue; // saugt gegen Vakuum, fördert nichts
+      const through = pushed + g[u.edge]! * (p[e.a]! - p[e.b]! + this.head[u.edge]!);
+      const share = Math.max(0, Math.min(1, through / pushed));
+      u.gas = i;
+      u.C = ((u.D / VC) * share * compressionWork(content, reg, i, p[from]!, p[to]!)) / Math.max(1, Math.abs(w));
+    }
     // Turbinen: nutzbare Leistung aus Druckgefälle und Durchfluss zu Tickbeginn
     this.edges.forEach((e, k) => {
       if (e.kind !== K.Turbine) return;
@@ -600,7 +616,7 @@ export class FluidNetwork {
       comps: [...this.pumps.map((u) => u.comp.id), ...this.turbines.map((t) => t.comp.id)],
       a: [...this.pumps.map((u) => u.D * (lift(u, this.p0) - this.head[u.edge]!)), ...this.turbines.map((t) => -t.T0)],
       B: [
-        ...this.pumps.map((u) => [...this.pumps.map((v) => u.D * lift(u, v.p)), ...new Array<number>(T).fill(0)]),
+        ...this.pumps.map((u) => [...this.pumps.map((v) => u.D * lift(u, v.p) + (u === v ? u.C : 0)), ...new Array<number>(T).fill(0)]),
         // Moment fällt linear bis zur Leerlaufdrehzahl; beste Leistung bei halber Leerlaufdrehzahl
         ...this.turbines.map((t, i) => Array.from({ length: P + T }, (_, j) => (j === P + i ? t.T0 / t.w0 : 0))),
       ],
@@ -692,8 +708,9 @@ export class FluidNetwork {
       const X = p[e.b]! - p[e.a]! - this.head[u.edge]!;
       const s = u.D * omega[j]!;
       q[u.edge]! += s;
-      pumpW.set(u.comp.id, s * X);
-      this.pumpW += s * X;
+      u.W = u.C * omega[j]! ** 2;
+      pumpW.set(u.comp.id, s * X + u.W);
+      this.pumpW += s * X + u.W;
     });
     for (const t of this.turbines) {
       const s = el.shaftNodesOf(t.comp.id)?.[0];
@@ -763,7 +780,7 @@ export class FluidNetwork {
       if (j === 0) return;
       // Fast leere Rohrzelle (aus einem dichten Raum gesaugt): Die Reibungswärme bleibt in der Wand
       if (gr === content && content.mass[i]! < 1e-3 * reg.paintMass[reg.airId]!) gr = w.mech;
-      addEnergy(gr, reg, i, j, tally, gr === content ? this.boilingPointAt(reg, i) : undefined);
+      addEnergy(gr, reg, i, j, tally, gr === content ? this.boilingPointAt(content, reg, i) : undefined);
       heat += j;
     };
     // Verluste: Rohr → Inhalt, Bauteil → Gehäuse
@@ -777,8 +794,10 @@ export class FluidNetwork {
     });
     for (const t of this.turbines) this.turbineMean.set(t.comp.id, (this.turbineMean.get(t.comp.id) ?? t.W) * (1 - dt / 5) + (t.W * dt) / 5);
     for (const [r, j] of work) heatRoomGas(w, r, -j, tally);
+    // Verdichtetes Gas nimmt die Wellenarbeit als Wärme auf
+    for (const u of this.pumps) if (u.W !== 0) addEnergy(content, reg, u.gas, u.W * dt, tally, this.boilingPointAt(content, reg, u.gas));
     // Expandierendes Gas: Die Wellenarbeit kommt aus der Enthalpie des Pakets vor der Turbine
-    for (const t of this.turbines) if (t.gas >= 0 && t.W !== 0) addEnergy(content, reg, t.gas, -t.W * dt, tally, this.boilingPointAt(reg, t.gas));
+    for (const t of this.turbines) if (t.gas >= 0 && t.W !== 0) addEnergy(content, reg, t.gas, -t.W * dt, tally, this.boilingPointAt(content, reg, t.gas));
     this.edges.forEach((e, k) => {
       if (e.comp) return;
       const j = this.g[k]! > 0 ? (this.q[k]! * this.q[k]!) / this.g[k]! * dt : 0;
@@ -813,9 +832,9 @@ export class FluidNetwork {
   }
 
   /** Siedepunkt im Rohr (K) beim örtlichen Druck der letzten Lösung. */
-  boilingPointAt(reg: MaterialRegistry, cell: number): number {
+  boilingPointAt(content: WorldGrid, reg: MaterialRegistry, cell: number): number {
     const k = this.cellNode[cell]!;
-    return boilingPoint(reg, k >= 0 && k < this.nodeP.length ? this.nodeP[k]! : 0);
+    return boilingPoint(reg, content.material[cell]!, k >= 0 && k < this.nodeP.length ? this.nodeP[k]! : 0);
   }
 
   /**
@@ -847,7 +866,7 @@ export class FluidNetwork {
             const cap = (0.25 * ci * cj * Math.abs(dT)) / (ci + cj);
             const j = Math.max(-cap, Math.min(cap, transfer * dT * sub));
             if (j === 0) continue;
-            addEnergy(content, reg, i, -j, tally, this.boilingPointAt(reg, i));
+            addEnergy(content, reg, i, -j, tally, this.boilingPointAt(content, reg, i));
             addEnergy(el, reg, h, j, tally);
             flows[side]! += j / dt;
           }
@@ -1236,10 +1255,26 @@ function expansionWork(content: WorldGrid, reg: MaterialRegistry, up: number, do
   const x = reg.boil[m] === BOIL_GAS ? vaporFraction(content, reg, up) : 1;
   const a1 = PA + p1;
   let a2 = Math.max(MIN_SUCTION, PA + p2);
-  if (reg.boil[m] === BOIL_GAS && down >= 0 && reg.boil[content.material[down]!] !== 0) a2 = Math.max(a2, vaporPressure(reg, content.temperature[down]!));
+  if (reg.boil[m] === BOIL_GAS && down >= 0 && reg.boil[content.material[down]!] !== 0) a2 = Math.max(a2, vaporPressure(reg, content.material[down]!, content.temperature[down]!));
   if (!(a1 > a2)) return 0;
   const c = reg.heatCapacity[m]!;
   return content.mass[up]! * x * c * content.temperature[up]! * (1 - (a2 / a1) ** (reg.gasConstant[m]! / c));
+}
+
+/**
+ * Arbeit (J), um eine Gaszelle verlustfrei von Überdruck p1 auf p2 zu verdichten: Gegenstück zu
+ * expansionWork, m·c·T·((p2/p1)^(R/c) − 1). Ohne Druckanstieg 0.
+ */
+function compressionWork(content: WorldGrid, reg: MaterialRegistry, i: number, p1: number, p2: number): number {
+  const a1 = Math.max(MIN_SUCTION, PA + p1);
+  const a2 = PA + p2;
+  if (!(a2 > a1)) return 0;
+  const m = content.material[i]!;
+  // Nasser Dampf: Der Dampfanteil einer noch flüssigen Zelle wird genauso verdichtet
+  const v = reg.boil[m] === BOIL_LIQUID ? reg.upTo[m]! : m;
+  const c = reg.heatCapacity[v]!;
+  const x = reg.boil[m] !== 0 ? vaporFraction(content, reg, i) : 1;
+  return content.mass[i]! * x * c * content.temperature[i]! * ((a2 / a1) ** (reg.gasConstant[v]! / c) - 1);
 }
 
 /** Verteilt Arbeit am Gas eines Raums (J, positiv = Erwärmung) auf Dampf, sonst Luft, sonst alles. */
@@ -1251,7 +1286,7 @@ function heatRoomGas(w: FluidWorld, r: Room, joule: number, tally: ConversionTal
   if (cells.length === 0) cells = pick((m) => reg.phase[m] === PHASE_LIQUID);
   let cap = 0;
   for (const i of cells) cap += front.mass[i]! * reg.heatCapacity[front.material[i]!]!;
-  for (const i of cells) addEnergy(front, reg, i, (joule * front.mass[i]! * reg.heatCapacity[front.material[i]!]!) / cap, tally, r.boilK, true);
+  for (const i of cells) addEnergy(front, reg, i, (joule * front.mass[i]! * reg.heatCapacity[front.material[i]!]!) / cap, tally, r.boil[front.material[i]!], true);
 }
 
 /** Gibt verdrängte Luft an eine Luftzelle des Raums zurück (Ausgleich über alle Zellen folgt im nächsten Tick). */
@@ -1307,21 +1342,27 @@ function fullestAir(g: WorldGrid, reg: MaterialRegistry, r: Room): number {
 /** Sammelt Dampf, der auf teilweise verdampfte Wasserzellen verteilt ist, in einer Zelle (−1: zu wenig). */
 function gatherSteam(w: FluidWorld, r: Room, tally: ConversionTally): number {
   const { front, reg } = w;
-  let sum = 0;
-  let to = -1;
+  // Je Stoff getrennt; der mit dem meisten verteilten Dampf kommt zuerst
+  const sums = new Map<number, { sum: number; to: number }>();
   for (const i of r.cells) {
-    if (reg.boil[front.material[i]!] !== BOIL_LIQUID || front.latent[i]! <= 0) continue;
-    sum += vaporFraction(front, reg, i);
-    if (to < 0 || front.latent[i]! > front.latent[to]!) to = i;
+    const m = front.material[i]!;
+    if (reg.boil[m] !== BOIL_LIQUID || front.latent[i]! <= 0) continue;
+    const s = sums.get(m) ?? { sum: 0, to: i };
+    s.sum += vaporFraction(front, reg, i);
+    if (front.latent[i]! > front.latent[s.to]!) s.to = i;
+    sums.set(m, s);
   }
-  if (sum < 1.1) return -1;
+  const top = [...sums.values()].reduce((a, b) => (b.sum > a.sum ? b : a), { sum: 0, to: -1 });
+  if (top.sum < 1.1) return -1;
+  const to = top.to;
+  const liquid = front.material[to]!;
   for (const i of r.cells) {
     if (reg.boil[front.material[to]!] === BOIL_GAS) return to;
-    if (i === to || reg.boil[front.material[i]!] !== BOIL_LIQUID || front.latent[i]! <= 0) continue;
+    if (i === to || front.material[i] !== liquid || front.latent[i]! <= 0) continue;
     const need = (reg.upL[front.material[to]!]! * 1.2 - front.latent[to]!) * front.mass[to]!;
     const j = Math.min(need, front.latent[i]! * front.mass[i]!);
     front.latent[i]! -= j / front.mass[i]!;
-    addEnergy(front, reg, to, j, tally, r.boilK, true);
+    addEnergy(front, reg, to, j, tally, r.boil[front.material[to]!], true);
   }
   return reg.boil[front.material[to]!] === BOIL_GAS ? to : -1;
 }

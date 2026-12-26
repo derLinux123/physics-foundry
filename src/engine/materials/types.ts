@@ -16,6 +16,11 @@ export interface CombustionSpec {
   flameTemperatureK: number;
   /** Brenndauer in Ticks bei vollständigem Abbrand. */
   burnTicks: number;
+  /**
+   * Flamme oder Glut: Wärme, die die Zelle nicht selbst aufnehmen kann, geht an die
+   * direkten Nachbarn (höchstens bis zur Flammentemperatur) statt vollständig ins Abgas.
+   */
+  heatsNeighbors?: boolean;
   /** Reaktionsprodukte beim Ausbrennen (Gewichtung relativ). Produkte übernehmen Masse und Enthalpie. */
   products: readonly { material: string; weight: number }[];
 }
@@ -79,6 +84,8 @@ export interface MaterialDefinition {
    * (Standard 1). Bestimmt den Druck in geschlossenen Räumen.
    */
   gasVolume?: number;
+  /** Oxidationsmittel: Abbrandgeschwindigkeit gegenüber Luft (Standard 1). */
+  oxidizerStrength?: number;
   /** Kurze Beschreibung des Modellverhaltens für den Inspektor. */
   description: string;
 }

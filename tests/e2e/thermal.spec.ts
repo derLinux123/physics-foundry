@@ -1,13 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { dragCells, flushFrames, hook, holdCell, openFresh, pause } from './helpers';
+import { dragCells, flushFrames, hook, holdCell, openFresh, pause, select } from './helpers';
 
 test.describe('M2 – Heizen, Kühlen, Temperaturansicht, Energiebilanz', () => {
   test('Heizen hebt die Temperatur, Kühlen senkt sie; Energie wird als extern gebucht', async ({ page }, info) => {
     const touch = info.project.use.hasTouch === true;
     await openFresh(page);
     await pause(page);
-    await page.locator('.swatch[data-material="stone"]').scrollIntoViewIfNeeded();
-    await page.locator('.swatch[data-material="stone"]').click();
+    await select(page, '.swatch[data-material="stone"]');
     await dragCells(page, [60, 60], [120, 60], touch);
     await flushFrames(page);
     const t0 = await hook<number>(page, 'temperatureAt', 90, 60);

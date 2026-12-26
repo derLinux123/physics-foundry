@@ -116,3 +116,29 @@ export function automatedPlant(): { sim: Simulation; heater: number; pressure: n
   wire(sim, [38, 28], [36, 28], [36, 34], [38, 34]);
   return { sim, heater, pressure, level, drive, lamp, turbine, cooler };
 }
+
+/** Kühlkreis aus gewöhnlichen Teilen: kalte Kammer, Pumpe als Verdichter, Kühler, Sammler, Überdruckventil als Drossel. */
+export function fridge(): { sim: Simulation; cooler: number } {
+  const sim = makeSim(80, 60);
+  sim.settings.surfaceCooling = true;
+  box(sim, 'metal', 8, 18, 22, 34);
+  box(sim, 'refrigerant', 9, 22, 21, 33);
+  box(sim, 'air', 9, 19, 21, 21);
+  box(sim, 'metal', 52, 18, 58, 28);
+  box(sim, 'air', 53, 19, 57, 27);
+  line(sim, 'pipe', [15, 20], [15, 10], [28, 10]);
+  place(sim, 'pump', 30, 10, 0, { displacement: 0.1, maxPressure: 1000 });
+  line(sim, 'pipe', [32, 10], [40, 10]);
+  const cooler = place(sim, 'cooler', 42, 10);
+  line(sim, 'pipe', [44, 10], [55, 10], [55, 20]);
+  place(sim, 'supply', 42, 2, 0, { voltage: 12, currentLimit: 10 });
+  wire(sim, [44, 2], [46, 2], [46, 7], [42, 7], [42, 9]);
+  wire(sim, [40, 2], [37, 2], [37, 13], [42, 13], [42, 11]);
+  line(sim, 'pipe', [55, 26], [55, 42], [36, 42]);
+  place(sim, 'relief', 34, 42, 2, { setPressure: 600 });
+  line(sim, 'pipe', [32, 42], [15, 42], [15, 32]);
+  const drive = place(sim, 'drive', 30, 4, 1, { rpm: 1500, maxTorque: 20 });
+  line(sim, 'shaft', [30, 9], [30, 6]);
+  turnOn(sim, drive);
+  return { sim, cooler };
+}

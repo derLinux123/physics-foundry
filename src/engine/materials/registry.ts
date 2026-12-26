@@ -63,7 +63,10 @@ export class MaterialRegistry {
   readonly loL: Float64Array;
   readonly paintT: Float64Array;
   readonly paintMass: Float64Array;
+  /** Oxidationsmittel (Tag "oxidizer"): Abbrandgeschwindigkeit gegenüber Luft; 0 = keins. */
   readonly oxidizer: Uint8Array;
+  /** 1 = gasförmiges Verbrennungsprodukt (Rauch, Abgas). */
+  readonly exhaust: Uint8Array;
   /** 1 = elektrischer Leiter (Tag "conductor"), bildet Netzknoten. */
   readonly conductor: Uint8Array;
   /** 1 = Welle (Tag "shaft"), überträgt Drehung. */
@@ -79,6 +82,8 @@ export class MaterialRegistry {
   readonly relViscosity: Float64Array;
   readonly ignitionT: Float64Array;
   readonly flameT: Float64Array;
+  /** 1 = Flamme oder Glut gibt überschüssige Wärme an die Nachbarn ab. */
+  readonly heatsNeighbors: Uint8Array;
   /** Chemische Energie, die je Tick und kg brennenden Stoffs freigesetzt wird (J/kg). */
   readonly burnRate: Float64Array;
   readonly rules: readonly CompiledRule[];
@@ -112,6 +117,7 @@ export class MaterialRegistry {
     this.paintT = new Float64Array(n);
     this.paintMass = new Float64Array(n);
     this.oxidizer = new Uint8Array(n);
+    this.exhaust = new Uint8Array(n);
     this.conductor = new Uint8Array(n);
     this.shaft = new Uint8Array(n);
     this.pipe = new Uint8Array(n);
@@ -121,6 +127,7 @@ export class MaterialRegistry {
     this.relViscosity = new Float64Array(n);
     this.ignitionT = new Float64Array(n).fill(Infinity);
     this.flameT = new Float64Array(n);
+    this.heatsNeighbors = new Uint8Array(n);
     this.burnRate = new Float64Array(n);
     for (const m of this.materials) {
       this.phase[m.id] = PHASE_CODE[m.phase];
@@ -134,7 +141,8 @@ export class MaterialRegistry {
       this.conductivity[m.id] = m.thermalConductivity;
       this.paintT[m.id] = m.paintTemperatureK ?? MODEL.ambientK;
       this.paintMass[m.id] = (m.paintDensity ?? m.density) * MODEL.cellVolumeM3;
-      this.oxidizer[m.id] = m.tags.includes('oxidizer') ? 1 : 0;
+      this.oxidizer[m.id] = m.tags.includes('oxidizer') ? (m.oxidizerStrength ?? 1) : 0;
+      this.exhaust[m.id] = m.phase === 'gas' && m.tags.includes('combustion-product') ? 1 : 0;
       this.conductor[m.id] = m.tags.includes('conductor') ? 1 : 0;
       this.shaft[m.id] = m.tags.includes('shaft') ? 1 : 0;
       this.pipe[m.id] = m.tags.includes('pipe') ? 1 : 0;
@@ -160,6 +168,7 @@ export class MaterialRegistry {
       }
       if (m.combustion) {
         this.ignitionT[m.id] = m.combustion.ignitionTemperatureK;
+        this.heatsNeighbors[m.id] = m.combustion.heatsNeighbors ? 1 : 0;
         this.flameT[m.id] = m.combustion.flameTemperatureK;
         this.burnRate[m.id] = (m.chemicalEnergy ?? 0) / m.combustion.burnTicks;
       }
@@ -278,6 +287,9 @@ function validateDefinitions(defs: readonly MaterialDefinition[]): void {
     if (d.motion) {
       if (!(d.motion.mobility >= 0 && d.motion.mobility <= 1)) throw new Error(`Material ${d.key}: mobility must be in [0,1]`);
       if (d.phase === 'solid') throw new Error(`Material ${d.key}: solids must not define motion`);
+    }
+    if (d.oxidizerStrength !== undefined && !(Number.isInteger(d.oxidizerStrength) && d.oxidizerStrength >= 1 && d.oxidizerStrength <= 10)) {
+      throw new Error(`Material ${d.key}: oxidizerStrength must be an integer in [1,10]`);
     }
     const roles = ['conductor', 'shaft', 'pipe'].filter((t) => d.tags.includes(t));
     if (roles.length > 1) throw new Error(`Material ${d.key}: cannot be ${roles.join(' and ')}`);

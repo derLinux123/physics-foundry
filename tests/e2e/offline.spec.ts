@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dragCells, flushFrames, hook, pause } from './helpers';
+import { dragCells, flushFrames, hook, pause, select } from './helpers';
 
 test.describe('T20 – Offline-Start nach Initialisierung', () => {
   test('App startet ohne Netz, Welt kann bearbeitet, gespeichert und exportiert werden', async ({ page, context }, info) => {
@@ -14,7 +14,7 @@ test.describe('T20 – Offline-Start nach Initialisierung', () => {
     await page.reload();
     await page.waitForFunction(() => 'tick' in ((window as unknown as { __physicsFoundry?: object }).__physicsFoundry ?? {}));
     await pause(page);
-    await page.locator('.swatch[data-material="stone"]').click();
+    await select(page, '.swatch[data-material="stone"]');
     await dragCells(page, [20, 20], [60, 20], false);
     await flushFrames(page);
     expect(await hook<number>(page, 'count', 'stone')).toBeGreaterThan(0);

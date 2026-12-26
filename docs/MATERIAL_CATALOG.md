@@ -1,4 +1,4 @@
-# Material- und Bauteilkatalog (M7)
+# Material- und Bauteilkatalog (M8)
 
 Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Seit M2 sind Dichte, Bewegung, Wärmekapazität c und Wärmeleitfähigkeit λ wirksam. Elektrisch wirkt seit M3 nur der Tag `conductor` (ideale Leitung); ρₑ ist hinterlegt, wird aber noch nicht genutzt.
 
@@ -16,7 +16,7 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 | 9 | `stone` | Stein | fest | 2600 | 790 | 2,5 | 1e9 | > 1027 °C → Lava (400 kJ/kg) |
 | 10 | `wood` | Holz | fest | 600 | 1700 | 0,15 | 1e14 | brennbar: Zündung 300 °C, Flamme 927 °C, 16 MJ/kg, 300 Ticks → Asche 35 % / Rauch 65 % |
 | 11 | `glass` | Glas | fest | 2500 | 840 | 1,0 | 1e12 | |
-| 12 | `metal` | Metall | fest | 7850 | 490 | 50 | 1,7e-7 | generischer Stahl, schmilzt noch nicht; **elektrischer Leiter** |
+| 12 | `metal` | Stahl | fest | 7850 | 490 | 50 | 1,7e-7 | schmilzt im Modell nicht; **elektrischer Leiter** |
 | 13 | `ice` | Eis | fest | 917 | 2100 | 2,2 | 1e7 | gezeichnet −15 °C; > 0 °C → Wasser (334 kJ/kg) |
 | 14 | `copper` | Kupfer | fest | 8960 | 385 | 400 | 1,7e-8 | **elektrischer Leiter** (massiv: Stromschiene, Kühlkörper) |
 | 15 | `insulator` | Isolierstoff | fest | 1400 | 1000 | 0,2 | 1e14 | trennt Leitungen |
@@ -24,6 +24,18 @@ Quelle: `src/content/materials/index.ts`. Werte in SI, gerundete Modellwerte. Se
 | 17 | `cable` | Kabel | fest | 415 | 800 | 6 | 1,7e-8 | **elektrischer Leiter**; gemittelte Zelle aus Kupferader 1,5 mm² + Mantel, leitet kaum Wärme; Standard des Werkzeugs „Verbinden“ |
 | 18 | `shaft` | Welle | fest | 7900 | 500 | 15 | 7e-7 | Edelstahl Ø 1 cm; überträgt Drehung (Tag `shaft`), gilt nicht als elektrischer Leiter |
 | 19 | `pipe` | Rohr | fest | 1340 | 385 | 60 | – | Rohrwand über die Zelle gemittelt (Tag `pipe`); der Inhalt liegt im Raster `content` |
+| 20 | `coal` | Kohle | granular | 900 (Schütt) | 1300 | 0,12 | 1e6 | Zündung 427 °C, Glut 1327 °C, 28 MJ/kg, 900 Ticks → Asche 10 % / Rauch 90 % |
+| 21 | `exhaust` | Abgas | Gas | 0,9 | 1100 | 20 (effektiv) | 1e14 | Verbrennungsprodukt von Gasen und Alkohol, nicht in der Palette |
+| 22 | `fuelgas` | Brenngas | Gas | 0,67 (×20) | 2200 | 20 (effektiv) | 1e14 | Zündung 537 °C, Flamme 1827 °C, 50 MJ/kg, 15 Ticks → Abgas |
+| 23 | `hydrogen` | Wasserstoff | Gas | 0,084 (×20) | 14300 | 20 (effektiv) | 1e14 | Zündung 500 °C, Flamme 2077 °C, 120 MJ/kg, 5 Ticks → Abgas |
+| 24 | `oxygen` | Sauerstoff | Gas | 1,331 (×20) | 918 | 20 (effektiv) | 1e14 | Oxidationsmittel, Stärke 3 |
+| 25/26 | `alcohol`, `alcohol-vapor` | Alkohol, Alkoholdampf | flüssig/Gas | 789 / 1,6 | 2440 / 1430 | 0,17 / 20 | – | siedet bei 78 °C (846 kJ/kg); Dampf: Zündung 363 °C, Flamme 1627 °C, 27 MJ/kg, 60 Ticks → Abgas |
+| 27/28 | `refrigerant`, `refrigerant-vapor` | Kältemittel, Kältemitteldampf | flüssig/Gas | 1200 / 4,3 | 1400 / 900 | 0,09 / 20 | – | siedet bei −26 °C (217 kJ/kg), bei 6 bar Überdruck um 28 °C |
+| 29/30 | `iron`, `iron-melt` | Eisen, Eisenschmelze | fest/flüssig | 7870 / 7000 | 600 / 820 | 50 / 35 | – | schmilzt bei 1538 °C (247 kJ/kg) |
+| 31/32 | `aluminium`, `aluminium-melt` | Aluminium, Aluminiumschmelze | fest/flüssig | 2700 / 2375 | 950 / 1180 | 200 / 95 | – | schmilzt bei 660 °C (397 kJ/kg) |
+| 33/34 | `lead`, `lead-melt` | Blei, Bleischmelze | fest/flüssig | 11340 / 10660 | 135 / 142 | 35 / 16 | – | schmilzt bei 327 °C (23 kJ/kg) |
+
+„×20“: Eine Zelle enthält 20 Zellvolumen Gas (`gasVolume`, `paintDensity`).
 
 Alle anderen Stoffe werden mit 20 °C gezeichnet. Phasenübergänge sind beidseitig gespiegelt hinterlegt (`transitions.above`/`below`); die Registry prüft Übereinstimmung von Temperatur, Ziel und latenter Wärme.
 

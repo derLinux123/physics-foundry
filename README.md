@@ -5,7 +5,7 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 
 > **Leitsatz:** Baue keine Experimente. Baue eine Welt, deren Gesetze Experimente ermöglichen.
 
-## Stand: M7 – Automation (wartet auf Abnahme)
+## Stand: M8 – Ausbau, Teil 1: Stoffe (wartet auf Abnahme)
 
 | Bereich | Stand |
 |---|---|
@@ -16,8 +16,9 @@ Grundlage: [Product Bible](docs/PRODUCT_BIBLE.md) · Regeln: [AGENTS.md](AGENTS.
 | M4 Mechanik | ✅ abgenommen: Wellen, Motor, Generator, Antrieb, Schwungrad, Getriebe, Kupplung, Bremse, Lager, Last; mit der Elektrik gekoppelt |
 | M5 Fluidnetz | ✅ abgenommen: Rohre mit Druck und Durchfluss, Pumpe, Ventile, Druckbehälter, Messgerät; Leitungen, Wellen, Rohre und Bauteile liegen in eigenen Ebenen hinter dem Material |
 | M6 Integrierte Anlagen | ✅ abgenommen: Druck in geschlossenen Räumen, Turbine, Wärmetauscher |
-| M7 Automation | 🔎 wartet auf Abnahme: Sensoren, Schaltlogik, Regler, Diagramm, Kühler mit Lüfter |
-| M8–M9 | ⏳ nicht begonnen |
+| M7 Automation | ✅ abgenommen: Sensoren, Schaltlogik, Regler, Diagramm, Kühler mit Lüfter |
+| M8 Ausbau | 🔎 Teil 1 wartet auf Abnahme: Brennstoffe, Sauerstoff, schmelzbare Metalle, Kältemittel. Teil 2 (Wasser, Wind, Sonne, Elektronik, Speicher) offen |
+| M9 | ⏳ nicht begonnen |
 
 Nicht implementierte Systeme werden in der App nicht angezeigt. Details: [docs/MILESTONES.md](docs/MILESTONES.md).
 

@@ -29,7 +29,7 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | T4 | **Dampf mit effektiver Leitfähigkeit 20 W/(m·K)** statt 0,025, als Ersatz für Konvektion/Kondensation an Wänden. | Dampf kondensiert an kalten Flächen in sichtbarer Zeit. |
 | T5 | **Sieden bei einer festen Temperatur je Druck** (100 °C bei Umgebungsdruck, darüber nach Clausius-Clapeyron mit konstanter Verdampfungswärme). Keine Verdunstung unterhalb des Siedepunkts; Dampf richtet sich nach dem Gesamtdruck, nicht nach seinem Teildruck. | Wasser bei 99 °C bleibt im Freien flüssig; Pfützen trocknen nicht. |
 | T6 | **Eine Dampfzelle trägt die Masse einer Wasserzelle** (statt des 1600-fachen Volumens; Druckwirkung siehe R2). Gezeichneter Dampf hat daher die Masse von Wasser (Modellwert `paintDensity`). | Massenerhalt beim Verdampfen/Kondensieren exakt; Dampfvolumen unrealistisch klein. |
-| T7 | **Stein schmilzt bei 1300 K zu Lava** (ein Schmelzpunkt für ein Gesteinsgemisch, kein Erstarrungsbereich). Glas und Metall schmelzen noch nicht. | Metall bleibt bei jeder Temperatur fest. |
+| T7 | **Stein schmilzt bei 1300 K zu Lava** (ein Schmelzpunkt für ein Gesteinsgemisch, kein Erstarrungsbereich). Glas, Stahl und Kupfer schmelzen noch nicht. | Metall bleibt bei jeder Temperatur fest. |
 | T8 | **Verbrennung vereinfacht:** feste Brenndauer je Zelle, Energiefreisetzung gleichmäßig pro Tick; die Zelle nimmt höchstens bis zur Flammentemperatur auf, der Rest gilt als **Abgasverlust** (verlässt das Modell, protokolliert). Brennstoff bleibt beim Erlöschen erhalten (Wiederzündung möglich). Erlöschen mit 50 K Hysterese unter der Zündtemperatur. | Brennwerte (Holz 16 MJ/kg, Öl 42 MJ/kg) sind Modellwerte; Flammen sind kein eigenes Gas. |
 | T9 | **Weltgrenzen standardmäßig adiabat.** Optional Wärmeaustausch mit einer Umgebung von 20 °C über die Randzellen (als „Weltgrenzen“ gebucht). | Ohne Rand kühlt eine Welt nie ab; mit Rand kühlt sie nur über die Ränder. |
 | T10 | **Temperaturgrenzen 5 K … 5000 K** für Werkzeuge (Heizen/Kühlen kappt dort, gebucht wird nur die tatsächlich zugeführte Energie). | Keine Plasma-/Tieftemperaturphysik. |
@@ -116,6 +116,19 @@ Physics Foundry ist ein Spielmodell. Größen sind Modellwerte und nicht für re
 | S5 | **Der Kühler gibt Wärme direkt an 20 °C warme Umgebungsluft außerhalb der Welt ab;** die Luft im Raster bewegt oder erwärmt er nicht. Er wirkt nur auf die Rohrzellen an seinen Anschlüssen. | Die Wärme wird unter „Oberflächen“ gebucht. Unter 20 °C kühlt er nie. |
 | S6 | **Kesseldruck im Regelbetrieb schwankt.** Restluft und gemeinsamer Raumdruck (R4) wirken stoßweise. | Im Test zeitweise Einbrüche von 2,5 auf rund 0,5 bar über mehrere Minuten; die Anlage fängt sich selbst wieder. |
 | S7 | **Aufzeichnungen** umfassen höchstens 5 Minuten; gespeichert wird nur, welche Messwerte aufgezeichnet werden. | Für längere Reihen CSV exportieren. |
+
+## M8 – Stoffe
+
+| # | Vereinfachung | Folge |
+|---|---|---|
+| X1 | **Gaszellen enthalten 20 Zellvolumen Gas** (Brenngas, Wasserstoff, Sauerstoff, Abgas). Im Freien dehnen sie sich nicht aus. | Eine gefüllte dichte Kammer steht unter rund 19 bar. |
+| X2 | **Sauerstoff wird nicht verbraucht** (wie Luft, L4). Er wirkt nur auf Zellen, die er direkt berührt. | Eine Sauerstoffzelle hilft einem Feuer beliebig lange. |
+| X3 | **Glut und Gasflammen heizen nur die vier Nachbarzellen,** höchstens bis zur Flammentemperatur. Der Rest ist Abgasverlust. | Brenner müssen nah am Kessel sitzen. |
+| X4 | **Produkte haben nur die Masse des Brennstoffs** (L3), der Sauerstoff aus der Luft fehlt darin. | Abgas trägt weniger Wärme als in Wirklichkeit. |
+| X5 | **Wasser im Abgas kondensiert nicht.** | Wasserstoff verbrennt zu Abgas, nicht zu Wasser. |
+| X6 | **Flüssigkeiten mischen sich nicht;** jeder Stoff siedet für sich beim Gesamtdruck des Raums, nicht bei seinem Teildruck. | Alkohol und Wasser schichten sich, Destillieren gelingt trotzdem über den Siedepunkt. |
+| X7 | **Nur Eisen, Aluminium und Blei schmelzen.** Stahl, Kupfer und Glas bleiben fest, Legierungen gibt es nicht. | Stahl ist der Werkstoff für heiße Kessel und Tiegel. |
+| X8 | **Rückströmendes Gas in einer Pumpe** kostet keine Verdichtungsarbeit; der Wirkungsgrad der Verdichtung ist 1. | Kühlkreise sind etwas zu sparsam, bleiben aber unter dem Carnot-Limit. |
 
 ## Bedienung / Plattform
 

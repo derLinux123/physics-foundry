@@ -10,7 +10,7 @@ import { forCircle, forFloodRegion, forRect, forStroke, orthoRoute } from '../gr
 import { wireSegment } from '../electric/wires';
 import { Rooms } from '../grid/rooms';
 import { WorldGrid, type GridSnapshot } from '../grid/world';
-import { stepCombustion } from '../materials/combustion';
+import { stepCombustion, ventExhaust } from '../materials/combustion';
 import { stepContactReactions } from '../materials/reactions';
 import { MaterialRegistry } from '../materials/registry';
 import { MAX_CHANNELS, Recorder } from '../telemetry/recorder';
@@ -28,6 +28,8 @@ export interface WorldSettings {
   ambientExchange: boolean;
   /** Oberflächen geben Wärme an die Umgebung (MODEL.ambientK) ab (Standard im Kern: aus). */
   surfaceCooling: boolean;
+  /** Verbrennungsgase verlassen die Welt am oberen Rand. */
+  ventExhaust: boolean;
 }
 
 export interface SimulationOptions {
@@ -144,7 +146,7 @@ export class Simulation {
     this.grid.temperature.fill(this.registry.paintT[this.registry.airId]!);
     this.seed = opts.seed >>> 0;
     this.rng = new Rng(this.seed);
-    this.settings = { ambientExchange: opts.settings?.ambientExchange ?? false, surfaceCooling: opts.settings?.surfaceCooling ?? false };
+    this.settings = { ambientExchange: opts.settings?.ambientExchange ?? false, surfaceCooling: opts.settings?.surfaceCooling ?? false, ventExhaust: opts.settings?.ventExhaust ?? false };
     this.ledger = new MaterialLedger(this.registry.count);
     this.reactions = createTally(this.registry.count);
     this.conductance = buildConductanceTable(this.registry);
@@ -245,12 +247,13 @@ export class Simulation {
     const before = this.reactions.materialDelta.slice();
     stepMovement(g, reg, this.rng, this.tick);
     stepContactReactions(g, reg, this.rng, this.tick, this.reactions);
-    const comb = stepCombustion(g, reg, this.rng, this.reactions);
+    const comb = stepCombustion(g, reg, this.rng, this.reactions, this.rooms);
+    if (this.settings.ventExhaust) ventExhaust(g, reg, this.ledger);
     this.rooms.step(g, reg, this.ledger, this.reactions);
     this.stepElectric();
     this.refreshCells();
     const tech: TechThermal = { el: this.el, mech: this.mech, content: this.content, elCells: this.elCells, mechCells: this.mechCells, dE: this.techDE };
-    const cond = stepConduction(g, tech, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null, rooms: this.rooms, pipeBoil: (i) => this.fluid.boilingPointAt(reg, i) }, this.reactions);
+    const cond = stepConduction(g, tech, reg, this.conductance, this.scratch, { ambientExchange: this.settings.ambientExchange, surface: this.settings.surfaceCooling ? this.surface : null, rooms: this.rooms, pipeBoil: (i) => this.fluid.boilingPointAt(this.content, reg, i) }, this.reactions);
     const l = this.ledger;
     l.chemicalReleased += comb.released;
     l.energyCombustion += comb.retained;
@@ -374,6 +377,7 @@ export class Simulation {
       case 'settings':
         if (c.ambientExchange !== undefined) this.settings.ambientExchange = c.ambientExchange;
         if (c.surfaceCooling !== undefined) this.settings.surfaceCooling = c.surfaceCooling;
+        if (c.ventExhaust !== undefined) this.settings.ventExhaust = c.ventExhaust;
         return;
       case 'place-component':
         this.placeComponent(c.key, c.x, c.y, c.rot);
@@ -948,7 +952,7 @@ export class Simulation {
     const before = g.material[i]!;
     const e0 = cellEnergy(g, reg, i);
     const room = g === this.grid ? this.rooms.at(i) : null;
-    const boil = room ? room.boilK : g === this.content ? this.fluid.boilingPointAt(reg, i) : undefined;
+    const boil = room ? room.boil[before] : g === this.content ? this.fluid.boilingPointAt(this.content, reg, i) : undefined;
     addEnergy(g, reg, i, g.mass[i]! * reg.heatCapacity[before]! * deltaK, null, boil, room !== null);
     const t = g.temperature[i]!;
     if (t > MODEL.maxTemperatureK) {

@@ -12,8 +12,8 @@ Gemäß Product Bible §13. Ein Meilenstein beginnt erst, wenn der vorherige abg
 | M4 – Mechanik | ✅ abgenommen | Laständerung wirkt auf Antrieb, Energie bilanziert |
 | M5 – Fluidnetz (mit Technik-Ebenen) | ✅ abgenommen | Druckverlust, Flussrichtung, geschlossene Netze |
 | M6 – Integrierte Anlagen | ✅ abgenommen | eigenes Modellkraftwerk baubar |
-| M7 – Automation | 🔎 umgesetzt, wartet auf Abnahme | Regelkreise reagieren auf berechnete Zustände |
-| M8 – Ausbau | ⏳ offen | neue Komponenten fügen sich in bestehende Gesetze |
+| M7 – Automation | ✅ abgenommen | Regelkreise reagieren auf berechnete Zustände |
+| M8 – Ausbau | 🔎 Teil 1 (Stoffe) wartet auf Abnahme, Teil 2 offen | neue Komponenten fügen sich in bestehende Gesetze |
 | M9 – Polish | ⏳ offen | Langzeittest, iPhone-Test, Offline-Start |
 
 ## M0 – Fundament (umgesetzt)
@@ -100,7 +100,7 @@ Nachtrag 0.5.1 auf Nutzerwunsch: Palette mit Reitern statt Scrollen, Hand öffne
 
 Offen: Weitere Stoffe mit eigener Funktion (z. B. Brennstoffe, Metalle mit Schmelzpunkt, weitere Flüssigkeiten und Gase) auf Nutzerwunsch in M8.
 
-## M7 – Automation (umgesetzt, wartet auf Abnahme)
+## M7 – Automation (abgenommen)
 
 1. **Signale:** Sensoren, Schwellwertschalter, Regler, Verknüpfung, Speicher, Zeitglied, Zähler und Handsignal; Verbindung direkt von Bauteil zu Bauteil.
 2. **Regelkreise** arbeiten nur mit berechneten Zuständen. Ohne gültiges Signal schaltet das gesteuerte Bauteil ab.
@@ -108,4 +108,18 @@ Offen: Weitere Stoffe mit eigener Funktion (z. B. Brennstoffe, Metalle mit Schme
 4. **Auf Nutzerwunsch dazu:** Kühler mit Lüfter, Klartext-Hinweise im Inspektor, Dampfmenge in g/s.
 5. **Abnahme:** T15 automatisiert. Ein geregelter Kreislauf (3 kW Heizung, Kühler, kleines Becken) läuft 8500 Ticks ohne Eingriff: Füllstand 6,3–9,2 cm, höchstens 3,0 bar, im Mittel 76 W an der Lampe.
 
-## Nächster Meilenstein: M8 – Ausbau (weitere Stoffe)
+## M8 – Ausbau
+
+### Teil 1: Stoffe (umgesetzt, wartet auf Abnahme)
+
+Auf Nutzerwunsch vorgezogen, damit sich mehr als Dampfkraftwerke bauen lässt.
+
+1. **Brennstoffe:** Kohle, Brenngas, Wasserstoff, Alkohol (es brennt der Dampf); Sauerstoff als starkes Oxidationsmittel.
+2. **Metalle:** Eisen, Aluminium und Blei schmelzen und lassen sich gießen. Eisen schmilzt über Kohle nur mit Sauerstoff; das folgt allein aus den Flammentemperaturen.
+3. **Kältemittel:** eigene Siedekurve je Stoff, Verdichtungsarbeit in der Pumpe. Gemessen: Kammer im Mittel −14 °C bei 67 W Verdichterleistung und 238 W Abwärme.
+4. **Abzug:** Rauch und Abgas verlassen die Welt am oberen Rand (abschaltbar, bilanziert).
+5. **Tests:** `tests/integration/substances.test.ts`.
+
+### Teil 2: Energie und Elektronik (offen, laut Bible)
+
+Wasser-, Wind- und Solarenergie, erweiterte Mechanik, Elektronik, Speicher.

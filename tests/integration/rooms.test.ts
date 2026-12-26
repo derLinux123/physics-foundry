@@ -4,6 +4,8 @@ import { boilingPoint, vaporPressure } from '../../src/engine/thermal/energy';
 import { boiler, turnOn } from '../fixtures/plant';
 import { box, count, expectBooked, line, makeSim, place, tank, wire } from '../fixtures/scenes';
 
+const W = makeSim().registry.id('water');
+
 describe('Räume und Druck', () => {
   it('erkennt geschlossene Räume; Lücke, Weltrand und Nachbarraum werden unterschieden', () => {
     const sim = makeSim();
@@ -67,11 +69,11 @@ describe('Räume und Druck', () => {
 
   it('Siedekurve: 100 °C bei Umgebungsdruck, rund 120 °C bei 1 bar Überdruck, Umkehrung passt', () => {
     const reg = makeSim().registry;
-    expect(boilingPoint(reg, 0)).toBeCloseTo(373.15, 9);
-    expect(boilingPoint(reg, 101325) - 273.15).toBeGreaterThan(119);
-    expect(boilingPoint(reg, 101325) - 273.15).toBeLessThan(122);
-    expect(boilingPoint(reg, -50000)).toBeLessThan(373.15);
-    expect(vaporPressure(reg, boilingPoint(reg, 3e5))).toBeCloseTo(3e5 + 101325, 3);
+    expect(boilingPoint(reg, W, 0)).toBeCloseTo(373.15, 9);
+    expect(boilingPoint(reg, W, 101325) - 273.15).toBeGreaterThan(119);
+    expect(boilingPoint(reg, W, 101325) - 273.15).toBeLessThan(122);
+    expect(boilingPoint(reg, W, -50000)).toBeLessThan(373.15);
+    expect(vaporPressure(reg, W, boilingPoint(reg, W, 3e5))).toBeCloseTo(3e5 + 101325, 3);
   });
 
   it('geschlossener Kessel baut Druck auf, offener nicht; Bilanzen gehen auf', () => {
@@ -83,7 +85,7 @@ describe('Räume und Druck', () => {
     for (const s of [shut, open]) s.run(30 * 90);
     const r = shut.rooms.list[0]!;
     expect(r.p).toBeGreaterThan(1e5);
-    expect(r.boilK - 273.15).toBeGreaterThan(115);
+    expect(r.boil[W]! - 273.15).toBeGreaterThan(115);
     expect(count(open, 'steam')).toBeGreaterThan(0);
     expect(open.rooms.list.length).toBe(0);
     expectBooked(shut);

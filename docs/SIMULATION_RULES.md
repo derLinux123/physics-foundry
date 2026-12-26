@@ -1,4 +1,4 @@
-# Simulationsregeln (M7)
+# Simulationsregeln (M8)
 
 Exakte Beschreibung des implementierten Verhaltens. Quellcode: `src/engine/grid/movement.ts`, `src/engine/thermal/`, `src/engine/materials/combustion.ts`, `src/engine/materials/reactions.ts`.
 
@@ -58,6 +58,10 @@ Brennbare Stoffe haben Zündtemperatur, Flammentemperatur, Brenndauer (`burnTick
 
 - **Zünden:** nicht brennend, T ≥ Zündtemperatur und mindestens ein orthogonaler Nachbar mit Tag `oxidizer` (Luft). Der Brennstoffvorrat `aux` wird beim ersten Zünden auf `burnTicks` gesetzt.
 - **Brennen:** je Tick wird m · chemicalEnergy / burnTicks freigesetzt. Die Zelle nimmt davon höchstens so viel auf, wie sie bis zur Flammentemperatur braucht; der Rest ist Abgasverlust (protokolliert, nicht im Raster). `aux` sinkt um 1.
+- **Stärke:** Reiner Sauerstoff am Rand verdreifacht den Abbrand je Tick und hebt die Flammentemperatur um 30 %. Die gesamte Energie bleibt gleich.
+- **Glut und Gasflammen** (`heatsNeighbors`): Der Überschuss geht zu gleichen Teilen an die Nachbarn, höchstens bis zur Flammentemperatur.
+- **Phasenwechsel** erhalten den Brennstoffrest `aux`.
+- **Abzug** (`ventExhaust`): Rauch und Abgas in der obersten Zeile werden durch Umgebungsluft ersetzt und als Austausch mit der Umgebung gebucht.
 - **Erlöschen:** kein Oxidationsmittel am Rand (erstickt, z. B. von Wasser umschlossen) oder T < Zündtemperatur − 50 K. Restbrennstoff bleibt erhalten.
 - **Ausbrennen:** `aux` = 0 → Umwandlung gemäß gewichteter Produktliste (Holz → 35 % Asche / 65 % Rauch, Öl → Rauch) bei gleicher Temperatur und Masse; die Enthalpiedifferenz zählt zur Verbrennungswärme.
 
@@ -109,15 +113,17 @@ Wellen werden im selben linearen Gleichungssystem wie die Elektrik gelöst (ω �
 
 **Raum.** Zusammenhängender Bereich (4 Nachbarn) nicht fester Vordergrundzellen, der den Weltrand nicht berührt. Alles andere steht unter Umgebungsdruck p₀.
 
-**Druck.** p = p₀ · Σ nᵢ / N mit N = Zahl der Gaszellen. Luft: n = m/m₀ · T/T₀. Dampf und teilweise verdampftes Wasser: n = 16 · Dampfanteil · T/T₀ (rund 20 bei 100 °C). Rauch: n = T/T₀. Höchstens 100 bar.
+**Druck.** p = p₀ · Σ nᵢ / N mit N = Zahl der Gaszellen. Luft: n = m/m₀ · T/T₀. Dampf und teilweise verdampftes Wasser: n = 16 · Dampfanteil · T/T₀ (rund 20 bei 100 °C). Andere Dämpfe entsprechend mit ihrem `gasVolume`. Rauch: n = T/T₀; Brenngas, Wasserstoff, Sauerstoff und Abgas: n = 20 · T/T₀. Höchstens 100 bar.
 
 **Luft.** Im Raum bleibt ihre Masse erhalten und verteilt sich gleichmäßig auf die Luftzellen. Im Freien hat jede Luftzelle die Normalmasse, der Unterschied wird als Umgebungsluft gebucht. Eine leergesaugte Zelle behält 1 Millionstel der Normalmasse.
 
-**Siedepunkt.** 1/T_s = 1/373,15 K − (R/L)·ln(p/p₀). Die Verdampfungswärme folgt aus den Wärmekapazitäten, damit die Enthalpie stetig bleibt. Zellen auf dem Siedeplateau nähern sich T_s je Tick um höchstens die Hälfte des Abstands, verkleinert um die Rückwirkung auf den Druck. In Rohren gilt T_s beim örtlichen Druck.
+**Siedepunkt.** Je Stoff 1/T_s = 1/T₀ − (R/L)·ln(p/p₀) mit T₀ = Siedepunkt bei Umgebungsdruck (Wasser 373,15 K). Die Verdampfungswärme folgt aus den Wärmekapazitäten, damit die Enthalpie stetig bleibt. Zellen auf dem Siedeplateau nähern sich T_s je Tick um höchstens die Hälfte des Abstands, verkleinert um die Rückwirkung auf den Druck. In Rohren gilt T_s beim örtlichen Druck.
 
 **Arbeit.** Ausströmendes Volumen kostet das Gas im Raum q·p·Δt, einströmendes verdichtet und erwärmt es. An einer Öffnung wirkt der Raum als Feder mit der Steifigkeit p/N je Zelle.
 
 **Turbine.** q = k·Δp. k ist für Wasser einstellbar und wächst mit √(ρ₀·ρ)/ρ_Zelle für andere Stoffe. Nutzbare Leistung P: Wasser q·Δp; Gas (q/1 cm³)·m·x·c·T·(1 − (p₂/p₁)^(R/c)) mit Dampfanteil x. Wellenmoment 4·η·P/ω_L·(1 − ω/ω_L), nur bei Strömung von A nach B. Die Wellenarbeit wird bei Wasser vom Druckverlust, bei Gas von der Enthalpie des Pakets vor der Turbine abgezogen.
+
+**Verdichten.** Pumpen leisten an Gas und nassem Dampf je geförderter Zelle m·x·c·T·((p₂/p₁)^(R/c) − 1); die Arbeit bremst die Welle und erwärmt das Paket am Saugende. Bei verschlossenem Auslass fließt nichts, also auch keine Verdichtungsarbeit.
 
 **Wärmetauscher.** Je Anschluss P = G·(T_Rohrinhalt − T_Gehäuse), gerechnet in 32 Teilschritten je Tick, jeder begrenzt wie ein Paarfluss.
 

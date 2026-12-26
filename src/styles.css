@@ -465,7 +465,7 @@ i {
 /* Alle Reiter liegen übereinander: Die Palette behält ihre Höhe, die Welt springt beim Wechseln nicht. */
 .tabs {
   display: grid;
-  grid-template-columns: repeat(5, auto) 40px;
+  grid-template-columns: repeat(6, auto) 40px;
   gap: 4px;
 }
 
@@ -826,9 +826,14 @@ td.bad {
   }
 
   .tab {
-    font-size: 11px;
+    font-size: 10px;
+    min-width: 34px;
     padding: 0;
     letter-spacing: -0.01em;
+  }
+
+  #btn-palette {
+    min-width: 40px;
   }
 
   .swatch {

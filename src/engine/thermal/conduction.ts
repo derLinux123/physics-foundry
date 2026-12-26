@@ -194,7 +194,7 @@ export function stepConduction(
   const book = (gr: WorldGrid, e: Float64Array, i: number): void => {
     const v = e[i]!;
     if (v === 0) return;
-    if (gr === g && label[i] !== 0) addEnergy(gr, reg, i, v, tally, opts.rooms.list[label[i]! - 1]!.boilK, true);
+    if (gr === g && label[i] !== 0) addEnergy(gr, reg, i, v, tally, opts.rooms.list[label[i]! - 1]!.boil[gr.material[i]!], true);
     else if (gr === content && reg.boil[gr.material[i]!] !== 0) addEnergy(gr, reg, i, v, tally, opts.pipeBoil(i));
     else addEnergy(gr, reg, i, v, tally);
     e[i] = 0;

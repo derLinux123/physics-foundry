@@ -6,16 +6,16 @@ import { MAX_WORLD_SIZE, MIN_WORLD_SIZE, type WorldGrid } from '../grid/world';
 import type { MaterialRegistry } from '../materials/registry';
 
 export const SAVE_FORMAT = 'physics-foundry-world';
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 /** Obergrenze für importierte Dateien (Zeichen). */
 export const MAX_SAVE_CHARS = 64 * 1024 * 1024;
 
 /** Belegte Zelle einer Technik-Ebene: [Index, Material, Temperatur, latent, Masse, Flags, aux, Variante]. */
 export type SparseCell = [number, number, number, number, number, number, number, number];
 
-export interface SaveFileV7 {
+export interface SaveFileV8 {
   format: typeof SAVE_FORMAT;
-  version: 7;
+  version: 8;
   savedAt: string;
   width: number;
   height: number;
@@ -23,7 +23,7 @@ export interface SaveFileV7 {
   tick: number;
   rngState: number[];
   /** surfaceCooling ab 0.3.2 (fehlt in älteren Ständen → an). */
-  settings: { ambientExchange: boolean; surfaceCooling?: boolean };
+  settings: { ambientExchange: boolean; surfaceCooling?: boolean; /** ab v8 (fehlt → aus) */ ventExhaust?: boolean };
   /** Material-Schlüssel je gespeicherter ID; erlaubt Umnummerierung bei Katalogänderungen. */
   materials: string[];
   /** Vordergrund. Base64; temperature/latent/mass als Float64 (little endian). */
@@ -76,7 +76,7 @@ function sparse(g: WorldGrid): SparseCell[] {
   return out;
 }
 
-export function serializeWorld(sim: Simulation): SaveFileV7 {
+export function serializeWorld(sim: Simulation): SaveFileV8 {
   sim.flushCommands();
   const g = sim.grid;
   const l = sim.ledger;
@@ -216,7 +216,7 @@ export function deserializeWorld(input: string | unknown, registry: MaterialRegi
   }
 
   const settings = isObject(data.settings) ? data.settings : {};
-  const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true, surfaceCooling: settings.surfaceCooling !== false } });
+  const sim = new Simulation({ width, height, seed, registry, settings: { ambientExchange: settings.ambientExchange === true, surfaceCooling: settings.surfaceCooling !== false, ventExhaust: settings.ventExhaust === true } });
   sim.grid.restore({ material, temperature, latent, mass, flags, aux, variant });
   if (version >= 5) loadLayers(sim, data.layers, remap, valid);
   else moveToLayers(sim);

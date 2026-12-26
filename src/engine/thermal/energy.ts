@@ -47,14 +47,18 @@ export function totalMass(g: WorldGrid): number {
   return sum;
 }
 
-/** Wechselt das Material einer Zelle unter Erhalt von Masse; Flags werden passend bereinigt. */
-function switchMaterial(g: WorldGrid, reg: MaterialRegistry, i: number, to: number, tally: ConversionTally | null): void {
+/**
+ * Wechselt das Material einer Zelle unter Erhalt von Masse; Flags werden passend bereinigt.
+ * samePhaseChain: reiner Phasenwechsel. Der Brennstoffrest (aux) bleibt dann stehen, damit
+ * angebrannter Dampf nach Kondensieren und Verdampfen nicht wieder vollen Brennwert hat.
+ */
+function switchMaterial(g: WorldGrid, reg: MaterialRegistry, i: number, to: number, tally: ConversionTally | null, samePhaseChain = false): void {
   const from = g.material[i]!;
   if (from === to) return;
   g.material[i] = to;
   if (!reg.combustible[to]) {
     g.flags[i] = g.flags[i]! & ~FLAG_BURNING;
-    g.aux[i] = 0;
+    if (!samePhaseChain) g.aux[i] = 0;
   }
   if (tally) {
     tally.materialDelta[from]!--;
@@ -62,9 +66,14 @@ function switchMaterial(g: WorldGrid, reg: MaterialRegistry, i: number, to: numb
   }
 }
 
-/** Siedetemperatur in K bei Überdruck p (Pa) nach Clausius-Clapeyron mit konstanter Verdampfungswärme. */
-export function boilingPoint(reg: MaterialRegistry, p: number): number {
-  const v = reg.boil.indexOf(BOIL_GAS);
+/** Gasförmige Seite eines siedenden Stoffs (m = Flüssigkeit oder Dampf); −1, wenn er nicht siedet. */
+function vaporOf(reg: MaterialRegistry, m: number): number {
+  return reg.boil[m] === BOIL_GAS ? m : reg.boil[m] === BOIL_LIQUID ? reg.upTo[m]! : -1;
+}
+
+/** Siedetemperatur des Stoffs m in K bei Überdruck p (Pa) nach Clausius-Clapeyron mit konstanter Verdampfungswärme. */
+export function boilingPoint(reg: MaterialRegistry, m: number, p: number): number {
+  const v = vaporOf(reg, m);
   if (v < 0) return Infinity;
   const T0 = reg.loT[v]!;
   if (p === 0 || !Number.isFinite(p)) return T0;
@@ -72,9 +81,9 @@ export function boilingPoint(reg: MaterialRegistry, p: number): number {
   return 1 / (1 / T0 - (reg.gasConstant[v]! / reg.loL[v]!) * Math.log(rel));
 }
 
-/** Dampfdruck in Pa (absolut) bei Temperatur T; Umkehrung von boilingPoint. */
-export function vaporPressure(reg: MaterialRegistry, T: number): number {
-  const v = reg.boil.indexOf(BOIL_GAS);
+/** Dampfdruck des Stoffs m in Pa (absolut) bei Temperatur T; Umkehrung von boilingPoint. */
+export function vaporPressure(reg: MaterialRegistry, m: number, T: number): number {
+  const v = vaporOf(reg, m);
   return v < 0 ? 0 : MODEL.ambientPa * Math.exp((reg.loL[v]! / reg.gasConstant[v]!) * (1 / reg.loT[v]! - 1 / T));
 }
 
@@ -84,7 +93,7 @@ function vaporHeat(reg: MaterialRegistry, vapor: number, T: number): number {
   return reg.loL[vapor]! + (reg.heatCapacity[vapor]! - reg.heatCapacity[w]!) * (T - reg.loT[vapor]!);
 }
 
-/** Dampfanteil (0…1) einer Wasser- oder Dampfzelle aus ihrer latenten Wärme. */
+/** Dampfanteil (0…1) einer siedenden Zelle (Flüssigkeit oder Dampf) aus ihrer latenten Wärme. */
 export function vaporFraction(g: WorldGrid, reg: MaterialRegistry, i: number): number {
   const m = g.material[i]!;
   const l = g.latent[i]!;
@@ -155,7 +164,7 @@ export function addEnergy(g: WorldGrid, reg: MaterialRegistry, i: number, dE: nu
       const L = Lup;
       g.temperature[i] = up;
       if (lat >= L) {
-        switchMaterial(g, reg, i, reg.upTo[mat]!, tally);
+        switchMaterial(g, reg, i, reg.upTo[mat]!, tally, true);
         if (tally) tally.phaseChanges++;
         g.latent[i] = 0;
         de = lat - L;
@@ -170,7 +179,7 @@ export function addEnergy(g: WorldGrid, reg: MaterialRegistry, i: number, dE: nu
       const L = Llo;
       g.temperature[i] = lo;
       if (-lat >= L) {
-        switchMaterial(g, reg, i, reg.loTo[mat]!, tally);
+        switchMaterial(g, reg, i, reg.loTo[mat]!, tally, true);
         if (tally) tally.phaseChanges++;
         g.latent[i] = 0;
         de = lat + L;

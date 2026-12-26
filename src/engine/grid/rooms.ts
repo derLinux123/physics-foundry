@@ -22,10 +22,10 @@ export interface Room {
   air: number;
   /** Überdruck gegen die Umgebung (Pa); negativ = Unterdruck. */
   p: number;
-  /** Druckanteil des Dampfs (Pa). */
+  /** Druckanteil aller Dämpfe zusammen (Pa). */
   steamP: number;
-  /** Siedetemperatur bei diesem Druck (K). */
-  boilK: number;
+  /** Siedetemperatur je Stoff bei diesem Druck (K), Index = Material; 0 = siedet nicht. */
+  boil: Float64Array;
 }
 
 /**
@@ -134,7 +134,7 @@ export class Rooms {
       }
       let n = index.get(root);
       if (n === undefined) {
-        n = this.list.push({ cells: [], gas: 0, air: 0, p: 0, steamP: 0, boilK: 0 });
+        n = this.list.push({ cells: [], gas: 0, air: 0, p: 0, steamP: 0, boil: new Float64Array(reg.count) });
         index.set(root, n);
       }
       label[i] = n;
@@ -165,7 +165,7 @@ export class Rooms {
     r.p = Math.min(MAX_PRESSURE, total) - PA;
     if (Math.abs(r.p) < 1e-6) r.p = 0;
     r.steamP = (PA * steam) / V;
-    r.boilK = boilingPoint(reg, r.p);
+    for (let m = 0; m < reg.count; m++) if (reg.boil[m] !== 0) r.boil[m] = boilingPoint(reg, m, r.p);
   }
 
   /** Luft im Freien steht unter Umgebungsdruck: Über- und Unterschuss tauscht sie mit der Umgebung. */
@@ -235,29 +235,33 @@ function shareAir(g: WorldGrid, reg: MaterialRegistry, r: Room): void {
 }
 
 /**
- * Führt Wasser und Dampf dem Siedepunkt des Raumdrucks nach: Überhitztes Wasser verdampft
+ * Führt Flüssigkeiten und ihre Dämpfe dem Siedepunkt des Raumdrucks nach: Überhitzte Flüssigkeit verdampft
  * teilweise, zu kalter Dampf kondensiert teilweise. Verdampfen erhöht den Druck und damit den
  * Siedepunkt; der Schritt ist deshalb um diese Rückwirkung (gain) verkleinert und bleibt stabil.
  */
 function settleBoiling(g: WorldGrid, reg: MaterialRegistry, r: Room, tally: ConversionTally): void {
-  const Ts = r.boilK;
-  let gain = 0;
+  let G = 0;
   let any = false;
+  const slopes = new Map<number, number>();
+  const slope = (m: number): number => {
+    let s = slopes.get(m);
+    if (s === undefined) slopes.set(m, (s = (boilingPoint(reg, m, r.p + 100) - boilingPoint(reg, m, r.p - 100)) / 200));
+    return s;
+  };
   for (const i of r.cells) {
     const m = g.material[i]!;
     const b = reg.boil[m]!;
     if (b === 0) continue;
     const T = g.temperature[i]!;
+    const Ts = r.boil[m]!;
     const active = b === BOIL_LIQUID ? T > Ts || (g.latent[i]! > 0 && T !== Ts) : T < Ts || (g.latent[i]! < 0 && T !== Ts);
     if (!active) continue;
     any = true;
     const v = b === BOIL_GAS ? m : reg.upTo[m]!;
-    // Zusätzliche Gasmenge je Kelvin Ausgleich
-    gain += (((g.mass[i]! * reg.heatCapacity[m]!) / reg.loL[v]!) * reg.gasVolume[v]! * (T / MODEL.ambientK)) / reg.paintMass[v]!;
+    // Zusätzliche Gasmenge je Kelvin Ausgleich, mal Anstieg des Siedepunkts mit dem Druck
+    G += slope(m) * (((g.mass[i]! * reg.heatCapacity[m]!) / reg.loL[v]!) * reg.gasVolume[v]! * (T / MODEL.ambientK)) / reg.paintMass[v]!;
   }
   if (!any) return;
-  const dTdP = (boilingPoint(reg, r.p + 100) - boilingPoint(reg, r.p - 100)) / 200;
-  const G = dTdP * PA * (gain / Math.max(1, r.gas));
-  const share = 0.5 / (1 + G);
-  for (const i of r.cells) if (reg.boil[g.material[i]!] !== 0) relaxBoiling(g, reg, i, Ts, share, tally);
+  const share = 0.5 / (1 + (G * PA) / Math.max(1, r.gas));
+  for (const i of r.cells) if (reg.boil[g.material[i]!] !== 0) relaxBoiling(g, reg, i, r.boil[g.material[i]!]!, share, tally);
 }
