@@ -130,3 +130,5 @@ Auf Nutzerwunsch vorgezogen, damit sich mehr als Dampfkraftwerke bauen lässt.
 6. **Tests:** `tests/integration/nature.test.ts`, `tests/e2e/nature.spec.ts`.
 
 ### Teil 3: Elektronik, Speicher, erweiterte Mechanik (offen, laut Bible)
+
+Vorgemerkt auf Nutzerwunsch: Beim Kühler Lüfterleistung und Kühlleistung koppeln. Mehr Lüfterleistung kühlt stärker, mit abnehmendem Nutzen; mit den Startwerten bleibt das Verhalten wie bisher. Heute ist die Lüfterleistung nur Stromverbrauch.
